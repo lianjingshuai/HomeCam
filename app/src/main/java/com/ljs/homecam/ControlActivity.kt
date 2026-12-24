@@ -13,6 +13,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -921,8 +923,55 @@ class ControlActivity : Activity() {
             setBackgroundResource(R.drawable.bg_btn_light)
         }
         root.addView(etName, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
-        // 两个输入框互相隔离：当前焦点所在的输入框才接受修改；非焦点输入框内容被输入法/系统自动改动时立即还原
-        fun guardField(et: EditText) {
+        // 电脑端地址框：只有用户主动点击（或弹窗打开时的默认焦点）才允许编辑。
+        // 部分输入法/OEM 系统在空输入框继续按删除键时会把焦点切到上一个输入框（电脑端地址）；
+        // 这里拦截非点击的焦点切换并延迟切回设备名称框，同时用 guardField 保证电脑端地址文字不被改动。
+        var pcTouched = false
+        var pcOwned = false
+        var nameFocusedOnce = false
+        etPc.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) pcTouched = true
+            false
+        }
+        etName.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                nameFocusedOnce = true
+                pcOwned = false
+                pcTouched = false
+            }
+        }
+        etPc.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                if (pcTouched) {
+                    pcTouched = false
+                    pcOwned = true
+                } else if (!nameFocusedOnce) {
+                    pcOwned = true
+                } else {
+                    pcOwned = false
+                    etPc.post {
+                        if (!pcTouched && !pcOwned && etPc.hasFocus()) {
+                            etName.requestFocus()
+                            etName.setSelection(etName.text.length)
+                        }
+                    }
+                }
+            }
+        }
+        etName.setOnKeyListener { v, keyCode, event ->
+            val et = v as EditText
+            if (keyCode == KeyEvent.KEYCODE_DEL) {
+                val e = et.text
+                if (e.isEmpty() || (et.selectionStart == 0 && et.selectionEnd == 0)) {
+                    return@setOnKeyListener true
+                }
+            }
+            if (keyCode == KeyEvent.KEYCODE_FORWARD_DEL && et.text.isEmpty()) {
+                return@setOnKeyListener true
+            }
+            false
+        }
+        fun guardField(et: EditText, editable: () -> Boolean) {
             var last = et.text.toString()
             et.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -930,7 +979,7 @@ class ControlActivity : Activity() {
                 override fun afterTextChanged(s: android.text.Editable?) {
                     val cur = s?.toString() ?: ""
                     if (cur == last) return
-                    if (et.hasFocus()) {
+                    if (et.hasFocus() && editable()) {
                         last = cur
                     } else {
                         et.setText(last)
@@ -939,8 +988,8 @@ class ControlActivity : Activity() {
                 }
             })
         }
-        guardField(etPc)
-        guardField(etName)
+        guardField(etPc) { pcOwned }
+        guardField(etName) { true }
         val tvTest = TextView(this).apply {
             textSize = 11f
             setTextColor(gray)
