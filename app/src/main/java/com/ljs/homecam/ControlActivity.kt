@@ -567,24 +567,21 @@ class ControlActivity : Activity() {
         }
         card.addView(tvErr)
 
-        // 录制控制（紧凑按钮）
-        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
+        // 录制控制（一行三个：视频录制 + 配套的切换摄像头 + 音频录制）
+        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 11.5f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
-        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
+        val btnSwitch = makeButton("切换摄像头", R.drawable.bg_btn_light, dark, 11.5f) { }
+        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 11.5f) { }
         btnAudio.setTypeface(Typeface.DEFAULT_BOLD)
         val rowRec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(34), 1f))
-        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(6) })
+        rowRec.addView(btnSwitch, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(4) })
+        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
         card.addView(
             rowRec,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(7)
             }
-        )
-        val btnSwitch = makeButton("切换前后摄像头", R.drawable.bg_btn_light, dark, 11.5f) { }
-        card.addView(
-            btnSwitch,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)).apply { topMargin = dp(5) }
         )
         // 查看 / 缓存（一行 4 个紧凑按钮）
         val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 11f) { }
