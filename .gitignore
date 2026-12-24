@@ -18,6 +18,12 @@ venv/
 pc/build/
 pc/dist/
 
+# 安装包 / 二维码只保留在本机（通过 Tailscale 内网分发，不提交仓库）
+dist/*.apk
+dist/*.exe
+dist/*.zip
+dist/*-qr.png
+
 # 本地数据 / 日志
 *.log
 *.log.old

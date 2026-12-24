@@ -8,14 +8,16 @@
 - 电脑端是 Windows 安装版客户端：安装时选择录像缓存路径，安装后可在「设置」里随时修改（自动迁移已有录像）、可开机自启动
 - 多手机：每台手机设置自己的设备名称，同名手机电脑端自动区分文件夹；所有手机同步同一份设备列表
 
-## 下载
+## 下载 / 安装包
 
-| 文件 | 说明 |
-|---|---|
-| `dist/HomeCam-v1.2.3.apk` | Android App（录制端和查看端共用同一个 APK，支持 Android 7.0+） |
-| `dist/HomeCam-PC-Setup-1.1.0.exe` | 电脑端安装包（Windows 10/11 64 位） |
+仓库只托管源码，**不提交 APK / EXE 安装包**。请按「构建」章节自行构建：
 
-也可以从源码自行构建，见下文「构建」。
+- Android App：`app/build/outputs/apk/release/app-release.apk`（录制端和查看端共用，Android 7.0+）
+- Windows 电脑端：`dist/HomeCam-PC-Setup-<版本>.exe`（Windows 10/11 64 位安装包）
+
+局域网自用分发：把构建好的 APK/安装包放进 `dist/`，运行 `python tools/serve_tailscale.py`，
+会把 `dist/` 通过本机 Tailscale IP 的 HTTP 端口 8888 提供下载，并打印下载地址；
+若本机 Python 装了 `segno`（`pip install segno`），还会自动生成小尺寸二维码 `<文件名>-qr.png`。
 
 ## 一、准备：Tailscale
 
@@ -41,7 +43,7 @@
 
 ## 三、手机端部署（录制端 / 查看端是同一个 App）
 
-1. 安装 `HomeCam-v1.2.3.apk` 到各台手机（允许未知来源）。
+1. 安装构建好的 HomeCam APK（如 `app/build/outputs/apk/release/app-release.apk`）到各台手机（允许未知来源）。
 2. 打开 App（**默认不占摄像头、不录制**）→ 轻点左下角悬浮小窗 → 进入**控制页面** → 右上角「**设置**」：
    - **电脑端地址**：填电脑的 Tailscale IP，如 `100.64.1.23`（不带端口默认 8090；也可填 `100.64.1.23:8090` 或 `http://100.64.1.23:8090`）；
    - **本机设备名称**：如 `Redmi 6`、`客厅手机`（显示在电脑端和其他手机上，用来区分多台手机）；
@@ -105,7 +107,8 @@ HomeCam/
 │   ├── installer/HomeCam.iss     Inno Setup 6 安装包脚本（中文向导）
 │   ├── installer/ChineseSimplified.isl
 │   └── start_server.bat          源码方式运行服务（调试用）
-├── dist/                     构建产物（APK / 电脑端安装包）
+├── dist/                     本机构建产物（APK / 安装包 / 二维码，不提交仓库）
+├── tools/serve_tailscale.py  Tailscale 内网安装包下载服务（自用分发）
 ├── keystore.properties.example   安卓签名配置示例（正式发行版需自备签名）
 └── README.md
 ```
