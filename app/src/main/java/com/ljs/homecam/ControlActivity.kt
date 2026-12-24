@@ -51,6 +51,9 @@ class ControlActivity : Activity() {
     private val dlgBatteryViews = LinkedHashMap<String, TextView>()
     private val batteryFetching = HashSet<String>()
     private val batteryLock = Any()
+    private val batteryCache = HashMap<String, Pair<String, Int>>()
+    private var lastDevicesSig = ""
+    private var lastBtnState = -1
     private var lastBatteryPollAt = 0L
     private var devices: List<Devices.Dev> = emptyList()
     private var devicesLoading = false
@@ -244,22 +247,24 @@ class ControlActivity : Activity() {
             pollBatteries()
         }
         val active = recordingActive()
-        if (active) {
-            txtStatus.text = "● 录制中"
-            txtStatus.setTextColor(Color.parseColor("#0FA958"))
-        } else {
-            txtStatus.text = "○ 未录制"
-            txtStatus.setTextColor(Color.parseColor("#9AA0A6"))
+        val statusText = if (active) "● 录制中" else "○ 未录制"
+        if (txtStatus.text.toString() != statusText) {
+            txtStatus.text = statusText
+            txtStatus.setTextColor(Color.parseColor(if (active) "#0FA958" else "#9AA0A6"))
         }
         val items = statsItems()
         for (i in statValues.indices) {
-            if (i < items.size) statValues[i].text = items[i].second
+            if (i < items.size) {
+                val v = items[i].second
+                if (statValues[i].text.toString() != v) statValues[i].text = v
+            }
         }
         if (CamState.lastError.isEmpty()) {
-            errView.visibility = View.GONE
+            if (errView.visibility != View.GONE) errView.visibility = View.GONE
         } else {
-            errView.visibility = View.VISIBLE
-            errView.text = "错误：${CamState.lastError}"
+            val errText = "错误：${CamState.lastError}"
+            if (errView.visibility != View.VISIBLE) errView.visibility = View.VISIBLE
+            if (errView.text.toString() != errText) errView.text = errText
         }
         updatePcBar()
         updateRecordButtons()
@@ -267,13 +272,15 @@ class ControlActivity : Activity() {
 
     private fun updatePcBar() {
         val pc = Prefs.pcUrl(this)
-        txtPcLabel.text = when {
+        val label = when {
             pc.isEmpty() -> "电脑端地址（未配置，点此填写）"
             devicesOnline == true -> "电脑端地址 · 已连接（点此修改）"
             devicesOnline == false -> "电脑端地址 · 连不上（点此检查）"
             else -> "电脑端地址（点此修改）"
         }
-        txtPcUrl.text = if (pc.isEmpty()) "未配置" else pc
+        if (txtPcLabel.text.toString() != label) txtPcLabel.text = label
+        val urlText = if (pc.isEmpty()) "未配置" else pc
+        if (txtPcUrl.text.toString() != urlText) txtPcUrl.text = urlText
         txtPcUrl.setTextColor(Color.parseColor(if (pc.isEmpty()) "#E5484D" else "#1A1C1E"))
     }
 
@@ -285,6 +292,9 @@ class ControlActivity : Activity() {
         val active = recordingActive()
         val activeAudio = active && CamState.audioOnly
         val activeVideo = active && !CamState.audioOnly
+        val state = (if (activeVideo) 1 else 0) or (if (activeAudio) 2 else 0)
+        if (state == lastBtnState) return
+        lastBtnState = state
         btnSwitch.isEnabled = !activeAudio
         btnSwitch.alpha = if (activeAudio) 0.4f else 1f
         btnVideo.text = if (activeVideo) "停止视频录制" else "开始视频录制"
@@ -476,11 +486,14 @@ class ControlActivity : Activity() {
         if (pc.isEmpty()) {
             devicesOnline = false
             devices = Devices.withSelf(this, emptyList())
-            renderDevices()
+            updateDeviceHeader()
+            if (devicesSig() != lastDevicesSig) renderDevices()
             return
         }
         devicesLoading = true
-        txtDevMsg.text = "正在同步电脑端设备列表…"
+        if (force || devicesOnline == null) {
+            if (txtDevMsg.text.toString() != "正在同步电脑端设备列表…") txtDevMsg.text = "正在同步电脑端设备列表…"
+        }
         Thread({
             val raw = Devices.fetchRaw(pc)
             runOnUiThread {
@@ -495,26 +508,46 @@ class ControlActivity : Activity() {
                     devicesOnline = false
                     if (devices.isEmpty()) devices = parseCachedDevices()
                 }
-                renderDevices()
+                updateDeviceHeader()
+                // 手机列表内容没变化时不重建卡片：避免电量等状态被重置后重新拉取而反复闪烁
+                if (devicesSig() != lastDevicesSig) renderDevices()
+                // 电量按需重新拉取，仅在有新值时更新文字（旧值保留显示）
                 lastBatteryPollAt = 0L
             }
         }, "hc-dev-list").start()
     }
 
+    private fun devicesSig(): String {
+        val sb = StringBuilder()
+        for (d in devices) {
+            sb.append(d.folder).append('|').append(d.name).append('|').append(d.ip).append('|')
+                .append(d.port).append('|').append(d.online).append('|').append(d.videoCount)
+                .append('|').append(d.audioCount).append('|').append(d.isSelf).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun updateDeviceHeader() {
+        val pc = Prefs.pcUrl(this)
+        updatePcBar()
+        val msg = when {
+            pc.isEmpty() -> "请先填写电脑的 Tailscale 地址；多台手机填同一地址后会自动出现在这里"
+            devicesOnline == false -> "电脑端连不上，显示上次同步的列表（离线设备只能看云端缓存）"
+            devicesOnline == true -> "共 ${devices.size} 台手机 · 其他手机填写同一电脑地址即可加入"
+            else -> "正在同步电脑端设备列表…"
+        }
+        if (txtDevMsg.text.toString() != msg) txtDevMsg.text = msg
+    }
+
     private fun renderDevices() {
+        updateDeviceHeader()
+        lastDevicesSig = devicesSig()
         devicesContainer.removeAllViews()
         val d = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         val dark = Color.parseColor("#1A1C1E")
         val gray = Color.parseColor("#8A8F98")
         val pc = Prefs.pcUrl(this)
-        updatePcBar()
-        txtDevMsg.text = when {
-            pc.isEmpty() -> "请先填写电脑的 Tailscale 地址；多台手机填同一地址后会自动出现在这里"
-            devicesOnline == false -> "电脑端连不上，显示上次同步的列表（离线设备只能看云端缓存）"
-            devicesOnline == true -> "共 ${devices.size} 台手机 · 其他手机填写同一电脑地址即可加入"
-            else -> "正在同步电脑端设备列表…"
-        }
         dlgBatteryViews.clear()
         for (dev in devices) {
             val card = LinearLayout(this).apply {
@@ -564,10 +597,19 @@ class ControlActivity : Activity() {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(0, dp(4), 0, 0)
             }
+            val cachedBat = batteryCache[dev.folder]
             val batTv = TextView(this).apply {
-                text = if (dev.camUrl == null) "无地址" else batteryText(null)
+                if (dev.camUrl == null) {
+                    text = "无地址"
+                    setTextColor(batteryColor(null))
+                } else if (cachedBat != null) {
+                    text = cachedBat.first
+                    setTextColor(cachedBat.second)
+                } else {
+                    text = batteryText(null)
+                    setTextColor(batteryColor(null))
+                }
                 textSize = 10.5f
-                setTextColor(batteryColor(null))
             }
             dlgBatteryViews[dev.folder] = batTv
             info.addView(batTv)
@@ -717,14 +759,19 @@ class ControlActivity : Activity() {
                 synchronized(batteryLock) { batteryFetching.remove(key) }
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
-                    val tv = dlgBatteryViews[key] ?: return@runOnUiThread
+                    val text: String
+                    val color: Int
                     if (pct >= 0) {
-                        tv.text = batteryDetailText(pct, charging, full, watts)
-                        tv.setTextColor(batteryColor(pct))
+                        text = batteryDetailText(pct, charging, full, watts)
+                        color = batteryColor(pct)
                     } else {
-                        tv.text = batteryText(-1)
-                        tv.setTextColor(batteryColor(-1))
+                        text = batteryText(-1)
+                        color = batteryColor(-1)
                     }
+                    batteryCache[key] = Pair(text, color)
+                    val tv = dlgBatteryViews[key] ?: return@runOnUiThread
+                    if (tv.text.toString() != text) tv.text = text
+                    tv.setTextColor(color)
                 }
             }, "hc-batt-$key").start()
         }
@@ -963,6 +1010,8 @@ class ControlActivity : Activity() {
             if (newUrl != oldUrl) {
                 Prefs.setServerFolder(this, "")
                 Prefs.setDevicesCache(this, "")
+                batteryCache.clear()
+                lastDevicesSig = ""
             }
             if (newName != oldName) Prefs.setServerFolder(this, "")
             Prefs.setPcUrl(this, newUrl)
