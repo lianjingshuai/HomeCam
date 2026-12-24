@@ -696,7 +696,7 @@ class ControlActivity : Activity() {
     }
 
     private fun batteryText(pct: Int?): String = when {
-        pct == null -> "电量 …"
+        pct == null -> "电量 获取中…"
         pct < 0 -> "电量 --"
         else -> "电量 $pct%"
     }
@@ -734,7 +734,17 @@ class ControlActivity : Activity() {
                 }
             }
             if (!start) continue
+            // 每轮获取电量都先显示「电量 获取中…」，让获取过程可见
+            val loadingText = batteryText(null)
+            val loadingColor = batteryColor(null)
+            batteryCache[key] = Pair(loadingText, loadingColor)
+            val loadingTv = dlgBatteryViews[key]
+            if (loadingTv != null && loadingTv.text.toString() != loadingText) {
+                loadingTv.text = loadingText
+                loadingTv.setTextColor(loadingColor)
+            }
             Thread({
+                val startedAt = System.currentTimeMillis()
                 var pct = -1
                 var charging = false
                 var full = false
@@ -757,6 +767,14 @@ class ControlActivity : Activity() {
                     } catch (_: Exception) {
                     }
                 } catch (_: Exception) {
+                }
+                // 本机网络很快时也让「获取中」至少显示 500ms，确保能看到获取过程
+                val remain = 500L - (System.currentTimeMillis() - startedAt)
+                if (remain > 0) {
+                    try {
+                        Thread.sleep(remain)
+                    } catch (_: InterruptedException) {
+                    }
                 }
                 synchronized(batteryLock) { batteryFetching.remove(key) }
                 runOnUiThread {
