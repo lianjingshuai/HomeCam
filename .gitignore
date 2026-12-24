@@ -1,0 +1,35 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+*.keystore
+keystore.properties
+.idea/
+*.iml
+captures/
+.cxx/
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+pc/build/
+pc/dist/
+
+# 本地数据 / 日志
+*.log
+*.log.old
+server.log
+integrity.jsonl
+devices.json
+config.json
+
+# 临时 / 系统文件
+*.bak
+*.bak[0-9]
+*.tmp
+.homedir
+.DS_Store
+Thumbs.db
