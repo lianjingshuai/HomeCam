@@ -47,17 +47,6 @@
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
-
-        <TextView
-            android:id="@+id/btnSettings"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="设置"
-            android:textColor="#1E88E5"
-            android:textSize="13sp" />
     </LinearLayout>
 
     <ScrollView
@@ -99,7 +88,7 @@
                         android:id="@+id/txtPcLabel"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="电脑端地址（点此设置）"
+                        android:text="电脑端地址（点此修改 / 设备名称）"
                         android:textColor="#8A8F98"
                         android:textSize="10.5sp" />
 

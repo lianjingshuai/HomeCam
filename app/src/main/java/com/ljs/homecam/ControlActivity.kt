@@ -90,7 +90,6 @@ class ControlActivity : Activity() {
         val tvStatus: TextView,
         val tvIp: TextView,
         val tvBattery: TextView,
-        val tvStamp: TextView,
         val tvStats: List<TextView>,
         val tvErr: TextView,
         val btnVideo: TextView,
@@ -148,14 +147,14 @@ class ControlActivity : Activity() {
         }
         findViewById<TextView>(R.id.txtVer).text = "v$verName"
         findViewById<TextView>(R.id.btnBack).setOnClickListener { finish() }
-        findViewById<TextView>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
         findViewById<View>(R.id.pcBar).setOnClickListener { showSettingsDialog() }
         findViewById<TextView>(R.id.btnRefresh).setOnClickListener {
             lastRemotePollAt = 0L
             refreshDevices(true)
         }
 
-        devices = parseCachedDevices()
+        // 不显示缓存列表：未连上电脑端前只显示本机，连上后再补全其他手机
+        devices = Devices.withSelf(this, emptyList())
         renderDevices()
         refreshDevices(true)
     }
@@ -382,13 +381,7 @@ class ControlActivity : Activity() {
 
     // ---------- 手机列表 ----------
 
-    private fun parseCachedDevices(): List<Devices.Dev> {
-        val cache = Prefs.devicesCache(this)
-        val list = if (cache.isEmpty()) emptyList() else Devices.parse(cache, Prefs.deviceId(this))
-        return Devices.withSelf(this, list)
-    }
-
-    /** 从电脑端 /devices 同步手机列表（约每 10 秒一次；点刷新强制） */
+    /** 从电脑端 /devices 同步手机列表（约每 10 秒一次；点刷新强制）；连不上时不显示缓存列表 */
     private fun refreshDevices(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastDevicesPollAt < 10000) return
@@ -413,12 +406,12 @@ class ControlActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 if (raw != null) {
                     devicesOnline = true
-                    Prefs.setDevicesCache(this, raw)
                     devices = Devices.withSelf(this, Devices.parse(raw, Prefs.deviceId(this)))
                     if (!Prefs.statsCloudBackfilled(this)) backfillCloudStatsIfNeeded()
                 } else {
+                    // 电脑端连不上：不显示上次缓存的手机列表，只保留本机，避免误以为还连着
                     devicesOnline = false
-                    if (devices.isEmpty()) devices = parseCachedDevices()
+                    devices = Devices.withSelf(this, emptyList())
                 }
                 updateDeviceHeader()
                 // 列表内容没变化时不重建卡片，避免数据闪烁
@@ -444,7 +437,7 @@ class ControlActivity : Activity() {
         updatePcBar()
         val msg = when {
             pc.isEmpty() -> "请先填写电脑的 Tailscale 地址，手机列表会自动汇总到这里"
-            devicesOnline == false -> "电脑端连不上，显示上次同步的列表（离线设备只能看云端缓存）"
+            devicesOnline == false -> "电脑端连不上，无法获取手机列表（只显示本机）"
             devicesOnline == true -> "共 ${devices.size} 台手机 · 连得上的手机可直接查看与控制"
             else -> "正在同步电脑端设备列表…"
         }
@@ -473,7 +466,7 @@ class ControlActivity : Activity() {
             setBackgroundResource(R.drawable.bg_page_card)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        // 第一行：名称 + 本机标记 + 连接状态 + IP
+        // 第一行：名称 + 本机标记 + 连接状态（在线时带更新时间）
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -498,18 +491,13 @@ class ControlActivity : Activity() {
             text = "… 连接中"
             textSize = 10.5f
             setTextColor(gray)
-            setPadding(dp(8), 0, dp(6), 0)
+            setPadding(dp(8), 0, 0, 0)
+            setSingleLine(true)
         }
         head.addView(tvStatus)
-        val tvIp = TextView(this).apply {
-            text = dev.ip.ifEmpty { "未上报地址" }
-            textSize = 10.5f
-            setTextColor(gray)
-        }
-        head.addView(tvIp)
         card.addView(head)
 
-        // 第二行：电量/充电功率 + 状态更新时间
+        // 第二行：电量/充电功率 + Tailscale IP
         val line2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -519,47 +507,52 @@ class ControlActivity : Activity() {
             text = "电量 --"
             textSize = 10.5f
             setTextColor(gray)
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         line2.addView(tvBattery, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val tvStamp = TextView(this).apply {
-            text = ""
-            textSize = 9.5f
+        val tvIp = TextView(this).apply {
+            text = dev.ip.ifEmpty { "未上报地址" }
+            textSize = 10.5f
             setTextColor(gray)
+            setPadding(dp(8), 0, 0, 0)
+            setSingleLine(true)
         }
-        line2.addView(tvStamp)
+        line2.addView(tvIp)
         card.addView(line2)
 
-        // 8 项统计（2 列 × 4 行，紧凑：标签 + 值）
+        // 8 项统计（2 列 × 4 行：标签在上、数值在下，长文字不再被省略）
         val statTvs = ArrayList<TextView>(8)
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         }
         for (r in 0 until 4) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 2) {
                 val idx = r * 2 + c
                 val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    orientation = LinearLayout.VERTICAL
                     setPadding(dp(1), dp(3), dp(4), dp(3))
                 }
                 cell.addView(TextView(this).apply {
                     text = STAT_LABELS[idx]
                     textSize = 10f
                     setTextColor(gray)
+                    setSingleLine(true)
                 })
                 val vt = TextView(this).apply {
                     text = "—"
-                    textSize = 12f
+                    textSize = 12.5f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(dark)
-                    setPadding(dp(4), 0, 0, 0)
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(1), 0, 0)
                 }
                 statTvs.add(vt)
-                cell.addView(vt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                cell.addView(
+                    vt,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                )
                 row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
             grid.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -574,46 +567,39 @@ class ControlActivity : Activity() {
         }
         card.addView(tvErr)
 
-        // 录制控制
-        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12.5f) { }
+        // 录制控制（紧凑按钮）
+        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
-        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12.5f) { }
+        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnAudio.setTypeface(Typeface.DEFAULT_BOLD)
         val rowRec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(38), 1f))
-        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) })
+        rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(34), 1f))
+        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(6) })
         card.addView(
             rowRec,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
+                topMargin = dp(7)
             }
         )
-        val btnSwitch = makeButton("切换前后摄像头", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnSwitch = makeButton("切换前后摄像头", R.drawable.bg_btn_light, dark, 11.5f) { }
         card.addView(
             btnSwitch,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)).apply { topMargin = dp(6) }
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)).apply { topMargin = dp(5) }
         )
-        // 查看 / 缓存
-        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val rowLive = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowLive.addView(btnLive, LinearLayout.LayoutParams(0, dp(34), 1f))
-        rowLive.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
+        // 查看 / 缓存（一行 4 个紧凑按钮）
+        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 11f) { }
+        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 11f) { }
+        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 11f) { }
+        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 11f) { }
+        val rowView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowView.addView(btnLive, LinearLayout.LayoutParams(0, dp(28), 1f))
+        rowView.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
+        rowView.addView(btnLocal, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
+        rowView.addView(btnCloud, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
         card.addView(
-            rowLive,
+            rowView,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            }
-        )
-        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val rowCache = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowCache.addView(btnLocal, LinearLayout.LayoutParams(0, dp(34), 1f))
-        rowCache.addView(btnCloud, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
-        card.addView(
-            rowCache,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
+                topMargin = dp(5)
             }
         )
 
@@ -626,7 +612,7 @@ class ControlActivity : Activity() {
         btnCloud.setOnClickListener { openCloudCache(dev) }
 
         cardRefs[dev.folder] = CardRefs(
-            dev.folder, dev, tvStatus, tvIp, tvBattery, tvStamp, statTvs, tvErr,
+            dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvErr,
             btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud
         )
         devicesContainer.addView(
@@ -662,33 +648,45 @@ class ControlActivity : Activity() {
         val live = if (reachable) st?.takeIf { it.ok } else null
         val green = Color.parseColor("#0FA958")
         val gray = Color.parseColor("#8A8F98")
-        // 连接状态
-        val statusText: String
+        // 连接状态（在线时附带更新时间，不再单独一行）
+        val statusBase: String
         val statusColor: Int
+        val showTime: Boolean
         when {
             dev.isSelf -> {
-                statusText = "● 在线"
+                statusBase = "● 在线 · 本机实时"
                 statusColor = green
+                showTime = false
             }
             dev.camUrl == null -> {
-                statusText = "○ 未上报地址"
+                statusBase = "○ 未上报地址"
                 statusColor = gray
+                showTime = false
             }
             st == null -> {
-                statusText = "… 连接中"
+                statusBase = "… 连接中"
                 statusColor = gray
+                showTime = false
             }
             st.ok -> {
-                statusText = "● 在线"
+                statusBase = "● 在线"
                 statusColor = green
+                showTime = true
             }
             else -> {
-                statusText = "○ 连不上"
+                statusBase = "○ 连不上"
                 statusColor = Color.parseColor("#E5484D")
+                showTime = false
             }
         }
-        setTextIfChanged(r.tvStatus, statusText)
+        val timeStr = if (showTime && st != null) {
+            " · 更新 " + SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(st.fetchedAt))
+        } else {
+            ""
+        }
+        setTextIfChanged(r.tvStatus, statusBase + timeStr)
         r.tvStatus.setTextColor(statusColor)
+        setTextIfChanged(r.tvIp, dev.ip.ifEmpty { "未上报地址" })
         // 电量
         val batText: String
         val batColor: Int
@@ -704,13 +702,6 @@ class ControlActivity : Activity() {
         }
         setTextIfChanged(r.tvBattery, batText)
         r.tvBattery.setTextColor(batColor)
-        // 更新时间（本机实时；其他手机显示每次获取到状态的时间）
-        val stamp = when {
-            dev.isSelf -> "本机实时"
-            live != null -> "更新 " + SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(live.fetchedAt))
-            else -> ""
-        }
-        setTextIfChanged(r.tvStamp, stamp)
         // 8 项统计
         val vals: List<String>
         if (live != null) {
@@ -1184,7 +1175,7 @@ class ControlActivity : Activity() {
         tv.tag = bgRes
         tv.isClickable = true
         tv.isFocusable = true
-        tv.setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
+        tv.setPadding((5 * d).toInt(), 0, (5 * d).toInt(), 0)
         tv.setOnClickListener { onClick() }
         return tv
     }
