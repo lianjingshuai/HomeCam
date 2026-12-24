@@ -3,11 +3,13 @@ package com.ljs.homecam
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,36 +33,91 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
  * 控制页面（从主界面悬浮小窗轻点进入的独立页面）：
- * 顶部返回/设置/录制状态 + 统计卡片 + 电脑端地址栏 + 录制按钮 + 多手机列表（实时画面/实时音频/本地缓存/云端缓存）
+ *   最上方：电脑端地址卡片（点按设置电脑地址 / 本机设备名称）
+ *   下面：手机列表 —— 第一台永远是本机，后面是其他手机
+ *   每台手机一张卡片，显示这台手机的全部信息与操作：
+ *     电量/充电功率、8 项录制/上传统计、开始/停止视频录制、开始/停止音频录制、切换前后摄像头、
+ *     实时画面、实时音频、本地缓存、云端缓存
+ *   - 本机：直接读本地服务状态并直接控制
+ *   - 其他手机：约每 1.5 秒拉一次该手机 /status，连得上就显示实时数据并可通过 /control 远程控制
  */
 class ControlActivity : Activity() {
-    private lateinit var txtStatus: TextView
+    companion object {
+        private const val REMOTE_POLL_INTERVAL_MS = 1500L
+        private const val REMOTE_CONNECT_TIMEOUT = 2500
+        private const val REMOTE_READ_TIMEOUT = 2500
+        private val STAT_LABELS = listOf(
+            "本次已录制", "累计已录制", "已录视频", "已录音频",
+            "本地待上传", "正在上传中", "上传速度", "上传成功"
+        )
+    }
+
+    /** 一台手机的最新运行状态（本机由本地状态生成，其他手机从 /status JSON 解析） */
+    private data class PhoneStatus(
+        val ok: Boolean,
+        val recording: Boolean = false,
+        val audioOnly: Boolean = false,
+        val sessionSec: Long = 0L,
+        val cumSec: Long = 0L,
+        val videoSeg: Long = 0L,
+        val audioSeg: Long = 0L,
+        val pendingVideo: Int = 0,
+        val pendingAudio: Int = 0,
+        val uploading: Int = 0,
+        val uploadBps: Long = 0L,
+        val uploadedVideo: Long = 0L,
+        val uploadedAudio: Long = 0L,
+        val cameraFront: Boolean = false,
+        val batteryPct: Int = -1,
+        val charging: Boolean = false,
+        val chargingFull: Boolean = false,
+        val chargeW: Double = -1.0,
+        val lastError: String = "",
+        val uploadStatus: String = "",
+        val fetchedAt: Long = 0L
+    )
+
+    /** 单台手机卡片的控件引用，用于原位刷新，避免重建卡片导致闪烁 */
+    private class CardRefs(
+        val folder: String,
+        val dev: Devices.Dev,
+        val tvStatus: TextView,
+        val tvIp: TextView,
+        val tvBattery: TextView,
+        val tvStamp: TextView,
+        val tvStats: List<TextView>,
+        val tvErr: TextView,
+        val btnVideo: TextView,
+        val btnAudio: TextView,
+        val btnSwitch: TextView,
+        val btnLive: TextView,
+        val btnLiveAudio: TextView,
+        val btnLocal: TextView,
+        val btnCloud: TextView
+    )
+
     private lateinit var txtPcLabel: TextView
     private lateinit var txtPcUrl: TextView
     private lateinit var txtDevMsg: TextView
-    private lateinit var errView: TextView
-    private lateinit var btnVideo: TextView
-    private lateinit var btnAudio: TextView
-    private lateinit var btnSwitch: TextView
-    private lateinit var cardStats: LinearLayout
     private lateinit var devicesContainer: LinearLayout
-    private var statValues: List<TextView> = emptyList()
 
-    private val dlgBatteryViews = LinkedHashMap<String, TextView>()
-    private val batteryFetching = HashSet<String>()
-    private val batteryLock = Any()
-    private val batteryCache = HashMap<String, Pair<String, Int>>()
-    private var lastDevicesSig = ""
-    private var lastBtnState = -1
-    private var lastBatteryPollAt = 0L
     private var devices: List<Devices.Dev> = emptyList()
     private var devicesLoading = false
     private var lastDevicesPollAt = 0L
     private var devicesOnline: Boolean? = null
+    private var lastDevicesSig = ""
+
+    private val statusMap = HashMap<String, PhoneStatus>()
+    private val statusFetching = HashSet<String>()
+    private val statusLock = Any()
+    private var lastRemotePollAt = 0L
+    private val cardRefs = HashMap<String, CardRefs>()
 
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -79,16 +136,9 @@ class ControlActivity : Activity() {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         } catch (_: Exception) {
         }
-
-        txtStatus = findViewById(R.id.txtStatus)
         txtPcLabel = findViewById(R.id.txtPcLabel)
         txtPcUrl = findViewById(R.id.txtPcUrl)
         txtDevMsg = findViewById(R.id.txtDevMsg)
-        errView = findViewById(R.id.errView)
-        btnVideo = findViewById(R.id.btnVideo)
-        btnAudio = findViewById(R.id.btnAudio)
-        btnSwitch = findViewById(R.id.btnSwitch)
-        cardStats = findViewById(R.id.cardStats)
         devicesContainer = findViewById(R.id.devicesContainer)
 
         val verName = try {
@@ -100,13 +150,11 @@ class ControlActivity : Activity() {
         findViewById<TextView>(R.id.btnBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
         findViewById<View>(R.id.pcBar).setOnClickListener { showSettingsDialog() }
-        findViewById<TextView>(R.id.btnRefresh).setOnClickListener { refreshDevices(true) }
-        btnSwitch.setOnClickListener { CamService.instance?.switchCamera() }
-        btnVideo.setOnClickListener { onVideoButton() }
-        btnAudio.setOnClickListener { onAudioButton() }
+        findViewById<TextView>(R.id.btnRefresh).setOnClickListener {
+            lastRemotePollAt = 0L
+            refreshDevices(true)
+        }
 
-        buildStatsCard()
-        updateRecordButtons()
         devices = parseCachedDevices()
         renderDevices()
         refreshDevices(true)
@@ -116,6 +164,7 @@ class ControlActivity : Activity() {
         super.onResume()
         ui.removeCallbacks(tick)
         ui.post(tick)
+        lastRemotePollAt = 0L
         refreshDevices(false)
     }
 
@@ -129,54 +178,118 @@ class ControlActivity : Activity() {
         super.onDestroy()
     }
 
-    // ---------- 统计卡片 ----------
+    // ---------- 定时刷新 ----------
 
-    private fun buildStatsCard() {
-        val d = resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * d).toInt()
-        val dark = Color.parseColor("#1A1C1E")
-        val gray = Color.parseColor("#8A8F98")
-        cardStats.removeAllViews()
-        val initItems = statsItems()
-        val out = ArrayList<TextView>(initItems.size)
-        val rows = (initItems.size + 1) / 2
-        for (r in 0 until rows) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 2) {
-                val idx = r * 2 + c
-                val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), dp(9), dp(12), dp(9))
-                }
-                if (idx < initItems.size) {
-                    cell.addView(TextView(this).apply {
-                        text = initItems[idx].first
-                        textSize = 10.5f
-                        setTextColor(gray)
-                    })
-                    val tv = TextView(this).apply {
-                        text = initItems[idx].second
-                        textSize = 13.5f
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(dark)
-                        setPadding(0, dp(2), 0, 0)
-                    }
-                    out.add(tv)
-                    cell.addView(tv)
-                }
-                row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            cardStats.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            if (r < rows - 1) {
-                cardStats.addView(
-                    View(this).apply { setBackgroundColor(Color.parseColor("#EEF0F4")) },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                        setMargins(dp(12), 0, dp(12), 0)
-                    }
-                )
+    private fun refreshPage() {
+        val now = System.currentTimeMillis()
+        if (now - lastDevicesPollAt > 10000) refreshDevices(false)
+        // 本机：直接读本地状态，500ms 刷新一次
+        val selfDev = devices.firstOrNull { it.isSelf }
+        if (selfDev != null) {
+            statusMap[selfDev.folder] = buildSelfStatus()
+            updateCard(selfDev)
+        }
+        // 其他手机：约每 1.5 秒拉一次 /status，连得上就显示实时数据并可控制
+        if (now - lastRemotePollAt >= REMOTE_POLL_INTERVAL_MS) {
+            lastRemotePollAt = now
+            for (dev in devices) {
+                if (dev.isSelf) continue
+                val cam = dev.camUrl ?: continue
+                fetchRemoteStatus(dev, cam)
             }
         }
-        statValues = out
+        updatePcBar()
+    }
+
+    private fun updatePcBar() {
+        val pc = Prefs.pcUrl(this)
+        val label = when {
+            pc.isEmpty() -> "电脑端地址（未配置，点此填写）"
+            devicesOnline == true -> "电脑端地址 · 已连接（点此修改）"
+            devicesOnline == false -> "电脑端地址 · 连不上（点此检查）"
+            else -> "电脑端地址（点此修改）"
+        }
+        if (txtPcLabel.text.toString() != label) txtPcLabel.text = label
+        val urlText = if (pc.isEmpty()) "未配置" else pc
+        if (txtPcUrl.text.toString() != urlText) txtPcUrl.text = urlText
+        txtPcUrl.setTextColor(Color.parseColor(if (pc.isEmpty()) "#E5484D" else "#1A1C1E"))
+    }
+
+    // ---------- 本机状态 ----------
+
+    private data class LocalBattery(val pct: Int, val charging: Boolean, val full: Boolean, val watts: Double)
+
+    private fun localBattery(): LocalBattery {
+        var pct = -1
+        var charging = false
+        var full = false
+        var watts = -1.0
+        try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val p = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (p in 0..100) pct = p
+            val sticky = try {
+                registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: Exception) {
+                null
+            }
+            if (sticky != null) {
+                val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val voltageMv = sticky.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+                charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                full = status == BatteryManager.BATTERY_STATUS_FULL
+                if (charging && voltageMv > 0) {
+                    val curUa = try {
+                        bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                    } catch (_: Exception) {
+                        0
+                    }
+                    if (curUa != 0 && curUa != Int.MIN_VALUE) {
+                        val w = kotlin.math.abs(curUa.toDouble()) * voltageMv / 1_000_000_000.0
+                        if (w in 0.05..300.0) watts = Math.round(w * 10.0) / 10.0
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return LocalBattery(pct, charging, full, watts)
+    }
+
+    private fun buildSelfStatus(): PhoneStatus {
+        val now = System.currentTimeMillis()
+        val rec = CamState.recording
+        val sessionSec = if (rec && CamState.sessionStartMs > 0) {
+            ((now - CamState.sessionStartMs) / 1000).coerceAtLeast(0)
+        } else {
+            0L
+        }
+        val pMs = pendingSegMs(now)
+        val cumSec = (Prefs.statRecordMs(this) + pMs) / 1000
+        val (lv, la) = localCounts()
+        val bat = localBattery()
+        return PhoneStatus(
+            ok = true,
+            recording = rec,
+            audioOnly = CamState.audioOnly,
+            sessionSec = sessionSec,
+            cumSec = cumSec,
+            videoSeg = Prefs.statVideoSegments(this),
+            audioSeg = Prefs.statAudioSegments(this),
+            pendingVideo = lv,
+            pendingAudio = la,
+            uploading = CamState.uploadingCount,
+            uploadBps = CamState.uploadBps,
+            uploadedVideo = Prefs.statUploadedVideo(this),
+            uploadedAudio = Prefs.statUploadedAudio(this),
+            cameraFront = CamState.cameraLabel.startsWith("前"),
+            batteryPct = bat.pct,
+            charging = bat.charging,
+            chargingFull = bat.full,
+            chargeW = bat.watts,
+            lastError = CamState.lastError,
+            uploadStatus = CamState.uploadStatus,
+            fetchedAt = now
+        )
     }
 
     private fun pendingSegMs(now: Long): Long {
@@ -203,107 +316,613 @@ class ControlActivity : Activity() {
         return Pair(v, a)
     }
 
-    private fun statsItems(): List<Pair<String, String>> {
+    // ---------- 其他手机状态 ----------
+
+    private fun fetchRemoteStatus(dev: Devices.Dev, cam: String) {
+        val key = dev.folder
+        synchronized(statusLock) {
+            if (statusFetching.contains(key)) return
+            statusFetching.add(key)
+        }
+        Thread({
+            var st: PhoneStatus
+            try {
+                val c = URL(cam + "/status").openConnection() as HttpURLConnection
+                c.connectTimeout = REMOTE_CONNECT_TIMEOUT
+                c.readTimeout = REMOTE_READ_TIMEOUT
+                val code = c.responseCode
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                try {
+                    c.disconnect()
+                } catch (_: Exception) {
+                }
+                st = if (code == 200) parseStatus(body) else PhoneStatus(ok = false, fetchedAt = System.currentTimeMillis())
+            } catch (_: Exception) {
+                st = PhoneStatus(ok = false, fetchedAt = System.currentTimeMillis())
+            }
+            synchronized(statusLock) { statusFetching.remove(key) }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                statusMap[key] = st
+                updateCard(dev)
+            }
+        }, "hc-status-$key").start()
+    }
+
+    private fun parseStatus(body: String): PhoneStatus {
+        return try {
+            val j = JSONObject(body)
+            PhoneStatus(
+                ok = true,
+                recording = j.optBoolean("recording", false),
+                audioOnly = j.optBoolean("audioOnly", false),
+                sessionSec = j.optLong("elapsedSec", 0L),
+                cumSec = j.optLong("cumSec", 0L),
+                videoSeg = j.optLong("videoSegments", 0L),
+                audioSeg = j.optLong("audioSegments", 0L),
+                pendingVideo = j.optInt("pendingVideo", 0),
+                pendingAudio = j.optInt("pendingAudio", 0),
+                uploading = j.optInt("uploadingCount", 0),
+                uploadBps = j.optLong("uploadBps", 0L),
+                uploadedVideo = j.optLong("uploadedVideo", 0L),
+                uploadedAudio = j.optLong("uploadedAudio", 0L),
+                cameraFront = j.optString("camera", "back") == "front",
+                batteryPct = j.optInt("battery", -1),
+                charging = j.optBoolean("charging", false),
+                chargingFull = j.optBoolean("chargingFull", false),
+                chargeW = j.optDouble("chargeW", -1.0).let { if (it.isNaN()) -1.0 else it },
+                lastError = j.optString("lastError", ""),
+                uploadStatus = j.optString("uploadStatus", ""),
+                fetchedAt = System.currentTimeMillis()
+            )
+        } catch (_: Exception) {
+            PhoneStatus(ok = false, fetchedAt = System.currentTimeMillis())
+        }
+    }
+
+    // ---------- 手机列表 ----------
+
+    private fun parseCachedDevices(): List<Devices.Dev> {
+        val cache = Prefs.devicesCache(this)
+        val list = if (cache.isEmpty()) emptyList() else Devices.parse(cache, Prefs.deviceId(this))
+        return Devices.withSelf(this, list)
+    }
+
+    /** 从电脑端 /devices 同步手机列表（约每 10 秒一次；点刷新强制） */
+    private fun refreshDevices(force: Boolean = false) {
         val now = System.currentTimeMillis()
-        val out = ArrayList<Pair<String, String>>(8)
-        if (CamState.recording && CamState.sessionStartMs > 0) {
-            val sessionSec = ((now - CamState.sessionStartMs) / 1000).coerceAtLeast(0)
-            val cam = when {
-                CamState.cameraLabel.startsWith("仅") -> "仅音频"
-                CamState.cameraLabel.startsWith("前") -> "前置"
+        if (!force && now - lastDevicesPollAt < 10000) return
+        lastDevicesPollAt = now
+        if (devicesLoading) return
+        val pc = Prefs.pcUrl(this)
+        if (pc.isEmpty()) {
+            devicesOnline = false
+            devices = Devices.withSelf(this, emptyList())
+            updateDeviceHeader()
+            if (devicesSig() != lastDevicesSig) renderDevices()
+            return
+        }
+        devicesLoading = true
+        if (force || devicesOnline == null) {
+            if (txtDevMsg.text.toString() != "正在同步电脑端设备列表…") txtDevMsg.text = "正在同步电脑端设备列表…"
+        }
+        Thread({
+            val raw = Devices.fetchRaw(pc)
+            runOnUiThread {
+                devicesLoading = false
+                if (isFinishing) return@runOnUiThread
+                if (raw != null) {
+                    devicesOnline = true
+                    Prefs.setDevicesCache(this, raw)
+                    devices = Devices.withSelf(this, Devices.parse(raw, Prefs.deviceId(this)))
+                    if (!Prefs.statsCloudBackfilled(this)) backfillCloudStatsIfNeeded()
+                } else {
+                    devicesOnline = false
+                    if (devices.isEmpty()) devices = parseCachedDevices()
+                }
+                updateDeviceHeader()
+                // 列表内容没变化时不重建卡片，避免数据闪烁
+                if (devicesSig() != lastDevicesSig) renderDevices()
+                // 立即拉一次各手机状态
+                lastRemotePollAt = 0L
+            }
+        }, "hc-dev-list").start()
+    }
+
+    private fun devicesSig(): String {
+        val sb = StringBuilder()
+        for (d in devices) {
+            sb.append(d.folder).append('|').append(d.name).append('|').append(d.ip).append('|')
+                .append(d.port).append('|').append(d.online).append('|').append(d.videoCount)
+                .append('|').append(d.audioCount).append('|').append(d.isSelf).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun updateDeviceHeader() {
+        val pc = Prefs.pcUrl(this)
+        updatePcBar()
+        val msg = when {
+            pc.isEmpty() -> "请先填写电脑的 Tailscale 地址，手机列表会自动汇总到这里"
+            devicesOnline == false -> "电脑端连不上，显示上次同步的列表（离线设备只能看云端缓存）"
+            devicesOnline == true -> "共 ${devices.size} 台手机 · 连得上的手机可直接查看与控制"
+            else -> "正在同步电脑端设备列表…"
+        }
+        if (txtDevMsg.text.toString() != msg) txtDevMsg.text = msg
+    }
+
+    private fun renderDevices() {
+        updateDeviceHeader()
+        lastDevicesSig = devicesSig()
+        devicesContainer.removeAllViews()
+        cardRefs.clear()
+        val alive = devices.map { it.folder }.toSet()
+        statusMap.keys.retainAll(alive)
+        for (dev in devices) buildCard(dev)
+        for (dev in devices) updateCard(dev)
+    }
+
+    private fun buildCard(dev: Devices.Dev) {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val dark = Color.parseColor("#1A1C1E")
+        val gray = Color.parseColor("#8A8F98")
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_page_card)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        // 第一行：名称 + 本机标记 + 连接状态 + IP
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply {
+            text = dev.name
+            textSize = 14.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(dark)
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (dev.isSelf) {
+            head.addView(TextView(this).apply {
+                text = " 本机"
+                textSize = 10.5f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#0FA958"))
+            })
+        }
+        val tvStatus = TextView(this).apply {
+            text = "… 连接中"
+            textSize = 10.5f
+            setTextColor(gray)
+            setPadding(dp(8), 0, dp(6), 0)
+        }
+        head.addView(tvStatus)
+        val tvIp = TextView(this).apply {
+            text = dev.ip.ifEmpty { "未上报地址" }
+            textSize = 10.5f
+            setTextColor(gray)
+        }
+        head.addView(tvIp)
+        card.addView(head)
+
+        // 第二行：电量/充电功率 + 状态更新时间
+        val line2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        val tvBattery = TextView(this).apply {
+            text = "电量 --"
+            textSize = 10.5f
+            setTextColor(gray)
+        }
+        line2.addView(tvBattery, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val tvStamp = TextView(this).apply {
+            text = ""
+            textSize = 9.5f
+            setTextColor(gray)
+        }
+        line2.addView(tvStamp)
+        card.addView(line2)
+
+        // 8 项统计（2 列 × 4 行，紧凑：标签 + 值）
+        val statTvs = ArrayList<TextView>(8)
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        for (r in 0 until 4) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 2) {
+                val idx = r * 2 + c
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(1), dp(3), dp(4), dp(3))
+                }
+                cell.addView(TextView(this).apply {
+                    text = STAT_LABELS[idx]
+                    textSize = 10f
+                    setTextColor(gray)
+                })
+                val vt = TextView(this).apply {
+                    text = "—"
+                    textSize = 12f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(dark)
+                    setPadding(dp(4), 0, 0, 0)
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                statTvs.add(vt)
+                cell.addView(vt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            grid.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        card.addView(grid)
+
+        val tvErr = TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.parseColor("#E5484D"))
+            setPadding(0, dp(3), 0, 0)
+            visibility = View.GONE
+        }
+        card.addView(tvErr)
+
+        // 录制控制
+        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12.5f) { }
+        btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
+        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12.5f) { }
+        btnAudio.setTypeface(Typeface.DEFAULT_BOLD)
+        val rowRec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(38), 1f))
+        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) })
+        card.addView(
+            rowRec,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        )
+        val btnSwitch = makeButton("切换前后摄像头", R.drawable.bg_btn_light, dark, 12.5f) { }
+        card.addView(
+            btnSwitch,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)).apply { topMargin = dp(6) }
+        )
+        // 查看 / 缓存
+        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val rowLive = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowLive.addView(btnLive, LinearLayout.LayoutParams(0, dp(34), 1f))
+        rowLive.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
+        card.addView(
+            rowLive,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        )
+        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val rowCache = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowCache.addView(btnLocal, LinearLayout.LayoutParams(0, dp(34), 1f))
+        rowCache.addView(btnCloud, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
+        card.addView(
+            rowCache,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            }
+        )
+
+        btnVideo.setOnClickListener { onCardVideoClick(dev) }
+        btnAudio.setOnClickListener { onCardAudioClick(dev) }
+        btnSwitch.setOnClickListener { onCardSwitchClick(dev) }
+        btnLive.setOnClickListener { openLive(dev) }
+        btnLiveAudio.setOnClickListener { openLiveAudio(dev) }
+        btnLocal.setOnClickListener { openLocalCache(dev) }
+        btnCloud.setOnClickListener { openCloudCache(dev) }
+
+        cardRefs[dev.folder] = CardRefs(
+            dev.folder, dev, tvStatus, tvIp, tvBattery, tvStamp, statTvs, tvErr,
+            btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud
+        )
+        devicesContainer.addView(
+            card,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        )
+    }
+
+    private fun setTextIfChanged(tv: TextView, text: String) {
+        if (tv.text.toString() != text) tv.text = text
+    }
+
+    private fun setAlphaIfChanged(v: View, alpha: Float) {
+        if (v.alpha != alpha) v.alpha = alpha
+    }
+
+    private fun applyBgButton(tv: TextView, text: String, bgRes: Int, enabled: Boolean) {
+        setTextIfChanged(tv, text)
+        if ((tv.tag as? Int) != bgRes) {
+            tv.setBackgroundResource(bgRes)
+            tv.tag = bgRes
+        }
+        setAlphaIfChanged(tv, if (enabled) 1f else 0.4f)
+    }
+
+    /** 原位刷新单台手机卡片上的全部数据与按钮状态 */
+    private fun updateCard(dev: Devices.Dev) {
+        val r = cardRefs[dev.folder] ?: return
+        val st = statusMap[dev.folder]
+        val reachable = dev.isSelf || (st != null && st.ok)
+        val live = if (reachable) st?.takeIf { it.ok } else null
+        val green = Color.parseColor("#0FA958")
+        val gray = Color.parseColor("#8A8F98")
+        // 连接状态
+        val statusText: String
+        val statusColor: Int
+        when {
+            dev.isSelf -> {
+                statusText = "● 在线"
+                statusColor = green
+            }
+            dev.camUrl == null -> {
+                statusText = "○ 未上报地址"
+                statusColor = gray
+            }
+            st == null -> {
+                statusText = "… 连接中"
+                statusColor = gray
+            }
+            st.ok -> {
+                statusText = "● 在线"
+                statusColor = green
+            }
+            else -> {
+                statusText = "○ 连不上"
+                statusColor = Color.parseColor("#E5484D")
+            }
+        }
+        setTextIfChanged(r.tvStatus, statusText)
+        r.tvStatus.setTextColor(statusColor)
+        // 电量
+        val batText: String
+        val batColor: Int
+        if (live != null && live.batteryPct >= 0) {
+            batText = batteryDetailText(live.batteryPct, live.charging, live.chargingFull, live.chargeW)
+            batColor = batteryColor(live.batteryPct)
+        } else if (live != null) {
+            batText = batteryText(-1)
+            batColor = batteryColor(-1)
+        } else {
+            batText = "电量 --"
+            batColor = batteryColor(-1)
+        }
+        setTextIfChanged(r.tvBattery, batText)
+        r.tvBattery.setTextColor(batColor)
+        // 更新时间（本机实时；其他手机显示每次获取到状态的时间）
+        val stamp = when {
+            dev.isSelf -> "本机实时"
+            live != null -> "更新 " + SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(live.fetchedAt))
+            else -> ""
+        }
+        setTextIfChanged(r.tvStamp, stamp)
+        // 8 项统计
+        val vals: List<String>
+        if (live != null) {
+            val camLabel = when {
+                live.audioOnly -> "仅音频"
+                live.cameraFront -> "前置"
                 else -> "后置"
             }
-            out.add("本次已录制" to "${HomeHttpServer.fmtDuration(sessionSec)}（$cam）")
+            vals = listOf(
+                if (live.recording) "${HomeHttpServer.fmtDuration(live.sessionSec)}（$camLabel）" else "未录制",
+                HomeHttpServer.fmtDuration(live.cumSec),
+                "${live.videoSeg} 段",
+                "${live.audioSeg} 段",
+                "视频 ${live.pendingVideo} · 音频 ${live.pendingAudio}",
+                "${live.uploading} 个",
+                fmtRate(live.uploadBps),
+                "视频 ${live.uploadedVideo} · 音频 ${live.uploadedAudio}"
+            )
         } else {
-            out.add("本次已录制" to "未录制")
+            vals = List(8) { "—" }
         }
-        val pMs = pendingSegMs(now)
-        val totalSec = (Prefs.statRecordMs(this) + pMs) / 1000
-        out.add("累计已录制" to HomeHttpServer.fmtDuration(totalSec))
-        out.add("已录视频" to "${Prefs.statVideoSegments(this)} 段")
-        out.add("已录音频" to "${Prefs.statAudioSegments(this)} 段")
-        val (lv, la) = localCounts()
-        out.add("本地待上传" to "视频 $lv · 音频 $la")
-        out.add("正在上传中" to "${CamState.uploadingCount} 个")
-        out.add("上传速度" to fmtRate(CamState.uploadBps))
-        out.add(
-            "上传成功" to "视频 ${Prefs.statUploadedVideo(this)} · 音频 ${Prefs.statUploadedAudio(this)}"
+        for (i in r.tvStats.indices) setTextIfChanged(r.tvStats[i], vals[i])
+        // 错误信息
+        val errText = if (live != null && live.lastError.isNotEmpty()) "错误：${live.lastError}" else ""
+        if (errText.isEmpty()) {
+            if (r.tvErr.visibility != View.GONE) r.tvErr.visibility = View.GONE
+        } else {
+            if (r.tvErr.visibility != View.VISIBLE) r.tvErr.visibility = View.VISIBLE
+            setTextIfChanged(r.tvErr, errText)
+        }
+        // 录制按钮
+        val activeAudio = live != null && live.recording && live.audioOnly
+        val activeVideo = live != null && live.recording && !live.audioOnly
+        val recEnabled = dev.isSelf || reachable
+        applyBgButton(
+            r.btnVideo,
+            if (activeVideo) "停止视频录制" else "开始视频录制",
+            if (activeVideo) R.drawable.bg_btn_red else R.drawable.bg_btn_green,
+            recEnabled
         )
-        return out
+        applyBgButton(
+            r.btnAudio,
+            if (activeAudio) "停止音频录制" else "开始音频录制",
+            if (activeAudio) R.drawable.bg_btn_red else R.drawable.bg_btn_green,
+            recEnabled
+        )
+        val swEnabled = recEnabled && !activeAudio
+        setAlphaIfChanged(r.btnSwitch, if (swEnabled) 1f else 0.4f)
+        // 查看 / 缓存按钮可用状态
+        val viewOk = dev.camUrl != null && reachable
+        setAlphaIfChanged(r.btnLive, if (viewOk) 1f else 0.4f)
+        setAlphaIfChanged(r.btnLiveAudio, if (viewOk) 1f else 0.4f)
+        setAlphaIfChanged(r.btnLocal, if (viewOk) 1f else 0.4f)
+        val pcOk = Prefs.pcUrl(this).isNotEmpty()
+        setAlphaIfChanged(r.btnCloud, if (pcOk) 1f else 0.4f)
     }
 
-    private fun fmtRate(bps: Long): String {
-        return when {
-            bps >= 1024L * 1024L -> String.format(Locale.US, "%.2fMB/s", bps / 1024.0 / 1024.0)
-            bps >= 1024L -> "${bps / 1024}KB/s"
-            bps > 0L -> "${bps}B/s"
-            else -> "0KB/s"
+    // ---------- 卡片按钮动作 ----------
+
+    private fun reachableStatus(dev: Devices.Dev): PhoneStatus? {
+        val st = statusMap[dev.folder]
+        if (st == null || !st.ok) {
+            val msg = when {
+                dev.camUrl == null -> "该设备未上报地址，无法控制"
+                st == null -> "设备正在连接，请稍候再试"
+                else -> "设备连不上，无法控制"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            return null
         }
+        return st
     }
 
-    private fun refreshPage() {
-        val nowWall = System.currentTimeMillis()
-        if (nowWall - lastDevicesPollAt > 10000) refreshDevices(false)
-        if (nowWall - lastBatteryPollAt > 10000) {
-            lastBatteryPollAt = nowWall
-            pollBatteries()
+    private fun onCardVideoClick(dev: Devices.Dev) {
+        if (dev.isSelf) {
+            onVideoButton()
+            return
         }
-        val active = recordingActive()
-        val statusText = if (active) "● 录制中" else "○ 未录制"
-        if (txtStatus.text.toString() != statusText) {
-            txtStatus.text = statusText
-            txtStatus.setTextColor(Color.parseColor(if (active) "#0FA958" else "#9AA0A6"))
+        val st = reachableStatus(dev) ?: return
+        val action = if (st.recording && !st.audioOnly) "stop" else "start_video"
+        sendRemoteControl(dev, action, if (action == "stop") "停止录制" else "开始视频录制")
+    }
+
+    private fun onCardAudioClick(dev: Devices.Dev) {
+        if (dev.isSelf) {
+            onAudioButton()
+            return
         }
-        val items = statsItems()
-        for (i in statValues.indices) {
-            if (i < items.size) {
-                val v = items[i].second
-                if (statValues[i].text.toString() != v) statValues[i].text = v
+        val st = reachableStatus(dev) ?: return
+        val action = if (st.recording && st.audioOnly) "stop" else "start_audio"
+        sendRemoteControl(dev, action, if (action == "stop") "停止录制" else "开始音频录制")
+    }
+
+    private fun onCardSwitchClick(dev: Devices.Dev) {
+        if (dev.isSelf) {
+            if (CamState.audioOnly) {
+                Toast.makeText(this, "本机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
+            } else {
+                CamService.instance?.switchCamera()
+            }
+            return
+        }
+        val st = reachableStatus(dev) ?: return
+        if (st.recording && st.audioOnly) {
+            Toast.makeText(this, "该手机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sendRemoteControl(dev, "switch_camera", "切换前后摄像头")
+    }
+
+    private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String) {
+        val cam = dev.camUrl ?: return
+        Thread({
+            var ok = false
+            var err = "连接失败"
+            try {
+                val c = URL(cam + "/control?action=" + URLEncoder.encode(action, "UTF-8")).openConnection() as HttpURLConnection
+                c.connectTimeout = 3000
+                c.readTimeout = 5000
+                val code = c.responseCode
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                try {
+                    c.disconnect()
+                } catch (_: Exception) {
+                }
+                val j = try {
+                    JSONObject(body)
+                } catch (_: Exception) {
+                    null
+                }
+                ok = code == 200 && j != null && j.optBoolean("ok", false)
+                if (!ok) {
+                    val e = j?.optString("error", "") ?: ""
+                    err = if (e.isNotEmpty()) e else "HTTP $code"
+                }
+            } catch (e: Exception) {
+                err = e.message ?: "连接失败"
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (ok) {
+                    Toast.makeText(this, "已发送：$label", Toast.LENGTH_SHORT).show()
+                    // 立刻并稍后再拉一次状态，让按钮/数据及时反映执行结果
+                    lastRemotePollAt = 0L
+                    ui.postDelayed({ lastRemotePollAt = 0L }, 800)
+                } else {
+                    Toast.makeText(this, "控制失败：$err", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, "hc-ctl-${dev.folder}").start()
+    }
+
+    private fun canView(dev: Devices.Dev, what: String): Boolean {
+        if (dev.camUrl == null) {
+            Toast.makeText(this, "该设备未上报地址，无法查看$what", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (!dev.isSelf) {
+            val st = statusMap[dev.folder]
+            if (st == null || !st.ok) {
+                Toast.makeText(this, "设备连不上，无法查看$what（云端缓存仍可用）", Toast.LENGTH_SHORT).show()
+                return false
             }
         }
-        if (CamState.lastError.isEmpty()) {
-            if (errView.visibility != View.GONE) errView.visibility = View.GONE
-        } else {
-            val errText = "错误：${CamState.lastError}"
-            if (errView.visibility != View.VISIBLE) errView.visibility = View.VISIBLE
-            if (errView.text.toString() != errText) errView.text = errText
-        }
-        updatePcBar()
-        updateRecordButtons()
+        return true
     }
 
-    private fun updatePcBar() {
+    private fun openLive(dev: Devices.Dev) {
+        if (!canView(dev, "实时画面")) return
+        startActivity(
+            Intent(this, LiveActivity::class.java)
+                .putExtra("base", dev.camUrl)
+                .putExtra("title", dev.name)
+        )
+    }
+
+    private fun openLiveAudio(dev: Devices.Dev) {
+        if (!canView(dev, "实时音频")) return
+        startActivity(
+            Intent(this, AudioActivity::class.java)
+                .putExtra("base", dev.camUrl)
+                .putExtra("title", dev.name)
+        )
+    }
+
+    private fun openLocalCache(dev: Devices.Dev) {
+        if (!canView(dev, "本地缓存")) return
+        startActivity(
+            Intent(this, FilesActivity::class.java)
+                .putExtra("base", dev.camUrl)
+                .putExtra("title", "${dev.name} · 本地缓存")
+        )
+    }
+
+    private fun openCloudCache(dev: Devices.Dev) {
         val pc = Prefs.pcUrl(this)
-        val label = when {
-            pc.isEmpty() -> "电脑端地址（未配置，点此填写）"
-            devicesOnline == true -> "电脑端地址 · 已连接（点此修改）"
-            devicesOnline == false -> "电脑端地址 · 连不上（点此检查）"
-            else -> "电脑端地址（点此修改）"
+        if (pc.isEmpty()) {
+            Toast.makeText(this, "请先设置电脑端地址", Toast.LENGTH_SHORT).show()
+            showSettingsDialog()
+            return
         }
-        if (txtPcLabel.text.toString() != label) txtPcLabel.text = label
-        val urlText = if (pc.isEmpty()) "未配置" else pc
-        if (txtPcUrl.text.toString() != urlText) txtPcUrl.text = urlText
-        txtPcUrl.setTextColor(Color.parseColor(if (pc.isEmpty()) "#E5484D" else "#1A1C1E"))
+        startActivity(
+            Intent(this, FilesActivity::class.java)
+                .putExtra("base", pc)
+                .putExtra("device", dev.folder)
+                .putExtra("title", "${dev.name} · 云端缓存")
+        )
     }
 
-    // ---------- 录制控制 ----------
+    // ---------- 本机录制控制 ----------
 
     private fun recordingActive(): Boolean = CamState.recording || CamService.instance?.engine != null
-
-    private fun updateRecordButtons() {
-        val active = recordingActive()
-        val activeAudio = active && CamState.audioOnly
-        val activeVideo = active && !CamState.audioOnly
-        val state = (if (activeVideo) 1 else 0) or (if (activeAudio) 2 else 0)
-        if (state == lastBtnState) return
-        lastBtnState = state
-        btnSwitch.isEnabled = !activeAudio
-        btnSwitch.alpha = if (activeAudio) 0.4f else 1f
-        btnVideo.text = if (activeVideo) "停止视频录制" else "开始视频录制"
-        btnVideo.setBackgroundResource(if (activeVideo) R.drawable.bg_btn_red else R.drawable.bg_btn_green)
-        btnAudio.text = if (activeAudio) "停止音频录制" else "开始音频录制"
-        btnAudio.setBackgroundResource(if (activeAudio) R.drawable.bg_btn_red else R.drawable.bg_btn_green)
-    }
 
     private fun onVideoButton() {
         if (recordingActive()) {
@@ -311,7 +930,6 @@ class ControlActivity : Activity() {
         } else {
             startRecordingFromUi(false)
         }
-        updateRecordButtons()
     }
 
     private fun onAudioButton() {
@@ -320,7 +938,6 @@ class ControlActivity : Activity() {
         } else {
             startRecordingFromUi(true)
         }
-        updateRecordButtons()
     }
 
     private fun startRecordingFromUi(audioMode: Boolean) {
@@ -431,7 +1048,7 @@ class ControlActivity : Activity() {
 
     private fun requestIgnoreBatteryOptimization() {
         try {
-            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (pm.isIgnoringBatteryOptimizations(packageName)) return
             val i = Intent(
                 android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -467,231 +1084,16 @@ class ControlActivity : Activity() {
                 stopRecordingFromUi()
             }
         }
-        updateRecordButtons()
     }
 
-    // ---------- 手机列表 ----------
+    // ---------- 统计 / 工具 ----------
 
-    private fun parseCachedDevices(): List<Devices.Dev> {
-        val cache = Prefs.devicesCache(this)
-        val list = if (cache.isEmpty()) emptyList() else Devices.parse(cache, Prefs.deviceId(this))
-        return Devices.withSelf(this, list)
-    }
-
-    /** 从电脑端 /devices 同步手机列表（约每 10 秒一次；点刷新强制） */
-    private fun refreshDevices(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastDevicesPollAt < 10000) return
-        lastDevicesPollAt = now
-        if (devicesLoading) return
-        val pc = Prefs.pcUrl(this)
-        if (pc.isEmpty()) {
-            devicesOnline = false
-            devices = Devices.withSelf(this, emptyList())
-            updateDeviceHeader()
-            if (devicesSig() != lastDevicesSig) renderDevices()
-            return
-        }
-        devicesLoading = true
-        if (force || devicesOnline == null) {
-            if (txtDevMsg.text.toString() != "正在同步电脑端设备列表…") txtDevMsg.text = "正在同步电脑端设备列表…"
-        }
-        Thread({
-            val raw = Devices.fetchRaw(pc)
-            runOnUiThread {
-                devicesLoading = false
-                if (isFinishing) return@runOnUiThread
-                if (raw != null) {
-                    devicesOnline = true
-                    Prefs.setDevicesCache(this, raw)
-                    devices = Devices.withSelf(this, Devices.parse(raw, Prefs.deviceId(this)))
-                    if (!Prefs.statsCloudBackfilled(this)) backfillCloudStatsIfNeeded()
-                } else {
-                    devicesOnline = false
-                    if (devices.isEmpty()) devices = parseCachedDevices()
-                }
-                updateDeviceHeader()
-                // 手机列表内容没变化时不重建卡片：避免电量等状态被重置后重新拉取而反复闪烁
-                if (devicesSig() != lastDevicesSig) renderDevices()
-                // 电量按需重新拉取，仅在有新值时更新文字（旧值保留显示）
-                lastBatteryPollAt = 0L
-            }
-        }, "hc-dev-list").start()
-    }
-
-    private fun devicesSig(): String {
-        val sb = StringBuilder()
-        for (d in devices) {
-            sb.append(d.folder).append('|').append(d.name).append('|').append(d.ip).append('|')
-                .append(d.port).append('|').append(d.online).append('|').append(d.videoCount)
-                .append('|').append(d.audioCount).append('|').append(d.isSelf).append('\n')
-        }
-        return sb.toString()
-    }
-
-    private fun updateDeviceHeader() {
-        val pc = Prefs.pcUrl(this)
-        updatePcBar()
-        val msg = when {
-            pc.isEmpty() -> "请先填写电脑的 Tailscale 地址；多台手机填同一地址后会自动出现在这里"
-            devicesOnline == false -> "电脑端连不上，显示上次同步的列表（离线设备只能看云端缓存）"
-            devicesOnline == true -> "共 ${devices.size} 台手机 · 其他手机填写同一电脑地址即可加入"
-            else -> "正在同步电脑端设备列表…"
-        }
-        if (txtDevMsg.text.toString() != msg) txtDevMsg.text = msg
-    }
-
-    private fun renderDevices() {
-        updateDeviceHeader()
-        lastDevicesSig = devicesSig()
-        devicesContainer.removeAllViews()
-        val d = resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * d).toInt()
-        val dark = Color.parseColor("#1A1C1E")
-        val gray = Color.parseColor("#8A8F98")
-        val pc = Prefs.pcUrl(this)
-        dlgBatteryViews.clear()
-        for (dev in devices) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_page_card)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-            }
-            // 第一行：设备名称 + 本机标记 + 在线状态 + IP
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            head.addView(
-                TextView(this).apply {
-                    text = dev.name
-                    textSize = 14.5f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(dark)
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            if (dev.isSelf) {
-                head.addView(TextView(this).apply {
-                    text = " 本机"
-                    textSize = 10.5f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#0FA958"))
-                })
-            }
-            head.addView(TextView(this).apply {
-                text = if (dev.online) "● " else "○ "
-                textSize = 10.5f
-                setTextColor(if (dev.online) Color.parseColor("#0FA958") else gray)
-                setPadding(dp(8), 0, dp(2), 0)
-            })
-            head.addView(TextView(this).apply {
-                text = dev.ip.ifEmpty { "未上报地址" }
-                textSize = 10.5f
-                setTextColor(gray)
-            })
-            card.addView(head)
-            // 第二行：电量/充电功率 + 云端视频/音频数量
-            val info = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, 0)
-            }
-            val cachedBat = batteryCache[dev.folder]
-            val batTv = TextView(this).apply {
-                if (dev.camUrl == null) {
-                    text = "无地址"
-                    setTextColor(batteryColor(null))
-                } else if (cachedBat != null) {
-                    text = cachedBat.first
-                    setTextColor(cachedBat.second)
-                } else {
-                    text = batteryText(null)
-                    setTextColor(batteryColor(null))
-                }
-                textSize = 10.5f
-            }
-            dlgBatteryViews[dev.folder] = batTv
-            info.addView(batTv)
-            info.addView(
-                TextView(this).apply {
-                    text = "  ·  视频 ${dev.videoCount} · 音频 ${dev.audioCount} · 文件夹 ${dev.folder}"
-                    textSize = 10f
-                    setTextColor(gray)
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            card.addView(info)
-
-            val cam = dev.camUrl
-            fun addRow(top: Int, left: Pair<String, () -> Unit>, right: Pair<String, () -> Unit>) {
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                val b1 = makeButton(left.first, R.drawable.bg_btn_light, dark, 13f) { left.second() }
-                val b2 = makeButton(right.first, R.drawable.bg_btn_light, dark, 13f) { right.second() }
-                row.addView(b1, LinearLayout.LayoutParams(0, dp(36), 1f))
-                row.addView(b2, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(8) })
-                card.addView(
-                    row,
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(top)
-                    }
-                )
-            }
-            fun needAddr(action: () -> Unit) {
-                if (cam == null) {
-                    Toast.makeText(this, "该设备未上报地址（只能用云端缓存）", Toast.LENGTH_SHORT).show()
-                } else {
-                    action()
-                }
-            }
-            addRow(8, "实时画面" to {
-                needAddr {
-                    startActivity(
-                        Intent(this, LiveActivity::class.java)
-                            .putExtra("base", cam)
-                            .putExtra("title", dev.name)
-                    )
-                }
-            }, "实时音频" to {
-                needAddr {
-                    startActivity(
-                        Intent(this, AudioActivity::class.java)
-                            .putExtra("base", cam)
-                            .putExtra("title", dev.name)
-                    )
-                }
-            })
-            addRow(6, "本地缓存" to {
-                needAddr {
-                    startActivity(
-                        Intent(this, FilesActivity::class.java)
-                            .putExtra("base", cam)
-                            .putExtra("title", "${dev.name} · 本地缓存")
-                    )
-                }
-            }, "云端缓存" to {
-                if (pc.isEmpty()) {
-                    Toast.makeText(this, "请先设置电脑端地址", Toast.LENGTH_SHORT).show()
-                    showSettingsDialog()
-                } else {
-                    startActivity(
-                        Intent(this, FilesActivity::class.java)
-                            .putExtra("base", pc)
-                            .putExtra("device", dev.folder)
-                            .putExtra("title", "${dev.name} · 云端缓存")
-                    )
-                }
-            })
-            devicesContainer.addView(
-                card,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
-                }
-            )
+    private fun fmtRate(bps: Long): String {
+        return when {
+            bps >= 1024L * 1024L -> String.format(Locale.US, "%.2fMB/s", bps / 1024.0 / 1024.0)
+            bps >= 1024L -> "${bps / 1024}KB/s"
+            bps > 0L -> "${bps}B/s"
+            else -> "0KB/s"
         }
     }
 
@@ -720,81 +1122,6 @@ class ControlActivity : Activity() {
         pct >= 50 -> Color.parseColor("#0FA958")
         pct >= 20 -> Color.parseColor("#F59E0B")
         else -> Color.parseColor("#E5484D")
-    }
-
-    private fun pollBatteries() {
-        for (dev in devices) {
-            val cam = dev.camUrl ?: continue
-            val key = dev.folder
-            var start = false
-            synchronized(batteryLock) {
-                if (!batteryFetching.contains(key)) {
-                    batteryFetching.add(key)
-                    start = true
-                }
-            }
-            if (!start) continue
-            // 每轮获取电量都先显示「电量 获取中…」，让获取过程可见
-            val loadingText = batteryText(null)
-            val loadingColor = batteryColor(null)
-            batteryCache[key] = Pair(loadingText, loadingColor)
-            val loadingTv = dlgBatteryViews[key]
-            if (loadingTv != null && loadingTv.text.toString() != loadingText) {
-                loadingTv.text = loadingText
-                loadingTv.setTextColor(loadingColor)
-            }
-            Thread({
-                val startedAt = System.currentTimeMillis()
-                var pct = -1
-                var charging = false
-                var full = false
-                var watts = -1.0
-                try {
-                    val c = URL(cam + "/status").openConnection() as HttpURLConnection
-                    c.connectTimeout = 6000
-                    c.readTimeout = 6000
-                    if (c.responseCode == 200) {
-                        val body = c.inputStream.bufferedReader().use { it.readText() }
-                        val j = JSONObject(body)
-                        pct = j.optInt("battery", -1)
-                        charging = j.optBoolean("charging", false)
-                        full = j.optBoolean("chargingFull", false)
-                        watts = j.optDouble("chargeW", -1.0)
-                        if (watts.isNaN()) watts = -1.0
-                    }
-                    try {
-                        c.disconnect()
-                    } catch (_: Exception) {
-                    }
-                } catch (_: Exception) {
-                }
-                // 本机网络很快时也让「获取中」至少显示 500ms，确保能看到获取过程
-                val remain = 500L - (System.currentTimeMillis() - startedAt)
-                if (remain > 0) {
-                    try {
-                        Thread.sleep(remain)
-                    } catch (_: InterruptedException) {
-                    }
-                }
-                synchronized(batteryLock) { batteryFetching.remove(key) }
-                runOnUiThread {
-                    if (isFinishing) return@runOnUiThread
-                    val text: String
-                    val color: Int
-                    if (pct >= 0) {
-                        text = batteryDetailText(pct, charging, full, watts)
-                        color = batteryColor(pct)
-                    } else {
-                        text = batteryText(-1)
-                        color = batteryColor(-1)
-                    }
-                    batteryCache[key] = Pair(text, color)
-                    val tv = dlgBatteryViews[key] ?: return@runOnUiThread
-                    if (tv.text.toString() != text) tv.text = text
-                    tv.setTextColor(color)
-                }
-            }, "hc-batt-$key").start()
-        }
     }
 
     private fun fetchCloudCount(folder: String, type: String): Long {
@@ -854,6 +1181,7 @@ class ControlActivity : Activity() {
         tv.setTextColor(textColor)
         tv.gravity = android.view.Gravity.CENTER
         tv.setBackgroundResource(bgRes)
+        tv.tag = bgRes
         tv.isClickable = true
         tv.isFocusable = true
         tv.setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
@@ -1077,7 +1405,8 @@ class ControlActivity : Activity() {
             if (newUrl != oldUrl) {
                 Prefs.setServerFolder(this, "")
                 Prefs.setDevicesCache(this, "")
-                batteryCache.clear()
+                statusMap.clear()
+                lastRemotePollAt = 0L
                 lastDevicesSig = ""
             }
             if (newName != oldName) Prefs.setServerFolder(this, "")

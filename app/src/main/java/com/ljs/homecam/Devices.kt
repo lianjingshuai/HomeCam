@@ -99,22 +99,25 @@ object Devices {
         )
     }
 
-    /** 把本机条目合并进列表（已存在则用本机实时 IP 补齐并标记 isSelf） */
+    /** 把本机条目合并进列表：本机永远排第一，后面是其他手机（本机实时 IP 补齐并标记 isSelf） */
     fun withSelf(ctx: Context, list: List<Dev>): List<Dev> {
         val self = selfDevice(ctx)
-        val out = ArrayList<Dev>(list.size + 1)
-        var found = false
+        var selfEntry: Dev? = null
+        val others = ArrayList<Dev>(list.size + 1)
         for (d in list) {
             val same = d.folder == self.folder || (self.client.isNotEmpty() && d.client == self.client)
             if (same) {
-                found = true
-                val ip = if (d.ip.isNotEmpty()) d.ip else self.ip
-                out.add(d.copy(ip = ip, isSelf = true))
+                if (selfEntry == null) {
+                    val ip = if (d.ip.isNotEmpty()) d.ip else self.ip
+                    selfEntry = d.copy(ip = ip, isSelf = true)
+                }
             } else {
-                out.add(d)
+                others.add(d)
             }
         }
-        if (!found) out.add(0, self)
+        val out = ArrayList<Dev>(others.size + 1)
+        out.add(selfEntry ?: self)
+        out.addAll(others)
         return out
     }
 }

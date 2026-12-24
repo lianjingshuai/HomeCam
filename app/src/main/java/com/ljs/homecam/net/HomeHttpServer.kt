@@ -1,10 +1,17 @@
 package com.ljs.homecam.net
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import com.ljs.homecam.CamService
 import com.ljs.homecam.CamState
+import com.ljs.homecam.KeepAliveJobService
 import com.ljs.homecam.NetInfo
+import com.ljs.homecam.Prefs
 import com.ljs.homecam.cam.RecorderEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,7 +28,8 @@ import java.util.concurrent.Executors
 /**
  * 录制端内置 HTTP 服务（Tailscale 内网访问）：
  *  GET /ping          存活探测
- *  GET /status        录制状态 JSON
+ *  GET /status        录制状态 JSON（含电量、录制/上传统计等，多手机页面按此显示每台手机的数据）
+ *  GET /control?action=start_video|start_audio|stop|switch_camera  远程控制录制（Tailscale 内网内受信任查看端）
  *  GET /files         本机缓存列表 JSON（?type=audio 列纯音频 m4a，默认视频 mp4）
  *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio 取纯音频）
  *  GET /live.mjpg     实时画面（MJPEG，旧版查看端兼容保留）
@@ -155,6 +163,7 @@ class HomeHttpServer(
         when (path) {
             "/ping" -> respond(out, 200, "text/plain; charset=utf-8", "pong".toByteArray())
             "/status" -> respond(out, 200, "application/json; charset=utf-8", statusJson().toByteArray())
+            "/control" -> handleControl(out, queryParam(query, "action"))
             "/files" -> {
                 val audio = queryParam(query, "type") == "audio"
                 val off = queryParam(query, "offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -208,6 +217,93 @@ class HomeHttpServer(
         out.flush()
     }
 
+    private fun respondJson(out: OutputStream, code: Int, obj: JSONObject) {
+        respond(out, code, "application/json; charset=utf-8", obj.toString().toByteArray())
+    }
+
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * 远程控制（其他手机在控制页面点击本机卡片上的录制按钮时调用）：
+     *  GET /control?action=start_video|start_audio|stop|switch_camera
+     *  返回 {"ok":true,"action":"..."} 或 {"ok":false,"error":"..."}
+     */
+    private fun handleControl(out: OutputStream, action: String?) {
+        val a = (action ?: "").trim()
+        if (CamService.instance == null) {
+            respondJson(out, 503, JSONObject().put("ok", false).put("error", "手机端录制服务未运行"))
+            return
+        }
+        when (a) {
+            "start_video", "start_audio" -> {
+                val audioMode = a == "start_audio"
+                val need = if (audioMode) {
+                    listOf(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                }
+                val lack = need.any { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (lack) {
+                    respondJson(
+                        out, 200, JSONObject().put("ok", false).put(
+                            "error",
+                            "手机端未授权" + (if (audioMode) "麦克风" else "相机/麦克风") + "权限，请先在手机上打开 App 授权"
+                        )
+                    )
+                    return
+                }
+                Prefs.setRecordMode(ctx, if (audioMode) "audio" else "video")
+                Prefs.setRecordingDesired(ctx, true)
+                mainHandler.post {
+                    val s = CamService.instance ?: return@post
+                    try {
+                        KeepAliveJobService.schedule(ctx)
+                        val eng = s.engine
+                        when {
+                            eng == null -> s.startRecordingAgain()
+                            eng.isAudioOnly() != audioMode -> s.switchRecordingMode(audioMode)
+                            !eng.recording -> eng.startRecording()
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                respondJson(out, 200, JSONObject().put("ok", true).put("action", a))
+            }
+            "stop" -> {
+                Prefs.setRecordingDesired(ctx, false)
+                mainHandler.post {
+                    try {
+                        CamService.instance?.stopRecordingAndKeepUpload()
+                    } catch (_: Exception) {
+                    }
+                }
+                respondJson(out, 200, JSONObject().put("ok", true).put("action", a))
+            }
+            "switch_camera" -> {
+                if (ctx.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    respondJson(out, 200, JSONObject().put("ok", false).put("error", "手机端未授权相机权限"))
+                    return
+                }
+                mainHandler.post {
+                    try {
+                        CamService.instance?.switchCamera()
+                    } catch (_: Exception) {
+                    }
+                }
+                respondJson(out, 200, JSONObject().put("ok", true).put("action", a))
+            }
+            else -> respondJson(out, 400, JSONObject().put("ok", false).put("error", "未知操作"))
+        }
+    }
+
+    private fun countMedia(dir: File, ext: String): Int {
+        return try {
+            dir.listFiles { f -> f.isFile && !f.name.startsWith(".") && f.name.endsWith(ext) }?.size ?: 0
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     private fun statusJson(): String {
         val eng = engine()
         val dir = videoDir()
@@ -219,11 +315,26 @@ class HomeHttpServer(
         val j = JSONObject()
         j.put("recording", eng?.recording ?: false)
         j.put("audioOnly", eng?.isAudioOnly() ?: false)
+        val nowMs = System.currentTimeMillis()
         val elapsed = if (eng?.recording == true && eng.sessionStartMs > 0) {
-            ((System.currentTimeMillis() - eng.sessionStartMs) / 1000).coerceAtLeast(0)
+            ((nowMs - eng.sessionStartMs) / 1000).coerceAtLeast(0)
         } else 0L
         j.put("elapsedSec", elapsed)
         j.put("elapsedText", fmtDuration(elapsed))
+        val segStart = eng?.segmentStartMs ?: 0L
+        val pendingMs = if (eng?.recording == true && segStart > 0) (nowMs - segStart).coerceAtLeast(0) else 0L
+        j.put("cumSec", (Prefs.statRecordMs(ctx) + pendingMs) / 1000)
+        j.put("videoSegments", Prefs.statVideoSegments(ctx))
+        j.put("audioSegments", Prefs.statAudioSegments(ctx))
+        val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+        val vdir = CamService.instance?.videoDir ?: File(base, "videos")
+        val adir = CamService.instance?.audioDir ?: File(base, "audio")
+        j.put("pendingVideo", countMedia(vdir, ".mp4"))
+        j.put("pendingAudio", countMedia(adir, ".m4a"))
+        j.put("uploadingCount", CamState.uploadingCount)
+        j.put("uploadBps", CamState.uploadBps)
+        j.put("uploadedVideo", Prefs.statUploadedVideo(ctx))
+        j.put("uploadedAudio", Prefs.statUploadedAudio(ctx))
         j.put("freeBytes", free)
         j.put("camera", if (eng?.facingFront == true) "front" else "back")
         j.put("segmentsThisSession", CamState.segmentsThisSession)
