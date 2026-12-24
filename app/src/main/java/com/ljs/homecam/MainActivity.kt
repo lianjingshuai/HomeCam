@@ -736,8 +736,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setHintTextColor(Color.parseColor("#A0A5AD"))
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+            isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             setText(Prefs.pcUrl(this@MainActivity))
-            setSelectAllOnFocus(true)
             setPadding(dp(8), 0, dp(8), 0)
             setBackgroundResource(R.drawable.bg_btn_light)
         }
@@ -761,12 +765,36 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             setHintTextColor(Color.parseColor("#A0A5AD"))
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             setText(Prefs.deviceName(this@MainActivity))
-            setSelectAllOnFocus(true)
             setPadding(dp(8), 0, dp(8), 0)
             setBackgroundResource(R.drawable.bg_btn_light)
         }
         root.addView(etName, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
+        // 两个输入框互相隔离：当前焦点所在的输入框才接受修改；非焦点输入框内容被输入法/系统自动改动时立即还原
+        fun guardField(et: EditText) {
+            var last = et.text.toString()
+            et.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val cur = s?.toString() ?: ""
+                    if (cur == last) return
+                    if (et.hasFocus()) {
+                        last = cur
+                    } else {
+                        et.setText(last)
+                        et.setSelection(last.length)
+                    }
+                }
+            })
+        }
+        guardField(etPc)
+        guardField(etName)
         val tvTest = TextView(this).apply {
             textSize = 11f
             setTextColor(gray)
@@ -816,7 +844,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 tvTest.text = "请先填写电脑端地址"
                 tvTest.setTextColor(red)
             } else {
-                etPc.setText(url)
                 tvTest.text = "测试中…"
                 tvTest.setTextColor(gray)
                 pingAsync(url) { }
@@ -841,8 +868,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             if (newName != oldName) Prefs.setServerFolder(this, "")
             Prefs.setPcUrl(this, newUrl)
             Prefs.setDeviceName(this, newName)
-            etPc.setText(newUrl)
-            etName.setText(newName)
             CamService.instance?.kickUpload()
             if (newUrl.isEmpty()) {
                 Toast.makeText(this, "已保存（未填写电脑地址）", Toast.LENGTH_SHORT).show()
