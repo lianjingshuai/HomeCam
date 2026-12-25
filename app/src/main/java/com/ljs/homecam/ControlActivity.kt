@@ -528,11 +528,12 @@ class ControlActivity : Activity() {
         line2.addView(tvIp)
         card.addView(line2)
 
-        // 8 项统计（2 列 × 4 行：标签在上、数值在下，长文字不再被省略）
+        // 8 项统计（2 列 × 4 行：标签在上、数值在下，包在浅灰数据面板里与操作区隔开）
         val statTvs = ArrayList<TextView>(8)
-        val grid = LinearLayout(this).apply {
+        val statsPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, 0)
+            setBackgroundResource(R.drawable.bg_stats_panel)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
         }
         for (r in 0 until 4) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -540,7 +541,7 @@ class ControlActivity : Activity() {
                 val idx = r * 2 + c
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(1), dp(3), dp(4), dp(3))
+                    setPadding(dp(2), dp(3), dp(4), dp(3))
                 }
                 cell.addView(TextView(this).apply {
                     text = STAT_LABELS[idx]
@@ -562,9 +563,14 @@ class ControlActivity : Activity() {
                 )
                 row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
-            grid.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            statsPanel.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        card.addView(grid)
+        card.addView(
+            statsPanel,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        )
 
         val tvErr = TextView(this).apply {
             textSize = 10f
@@ -574,9 +580,31 @@ class ControlActivity : Activity() {
         }
         card.addView(tvErr)
 
-        // 录制画质（标准 / 全高清）：本机直接改，其他手机通过 /control 远程切换
-        val btnQStd = makeButton("标准", R.drawable.bg_btn_light, dark, 11f) { }
-        val btnQFhd = makeButton("全高清", R.drawable.bg_btn_light, dark, 11f) { }
+        fun makeFlatButton(text: String, size: Float): TextView = TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(dark)
+            gravity = android.view.Gravity.CENTER
+            includeFontPadding = false
+            isClickable = true
+            isFocusable = true
+            setPadding(0, 0, 0, 0)
+        }
+        val dividerColor = Color.parseColor("#E6E9EE")
+
+        // 录制画质（紧凑分段开关靠右）：本机直接改，其他手机通过 /control 远程切换
+        val btnQStd = makeFlatButton("标准", 11f)
+        val btnQFhd = makeFlatButton("全高清", 11f)
+        btnQStd.setTextColor(Color.parseColor("#3C4043"))
+        btnQFhd.setTextColor(Color.parseColor("#3C4043"))
+        val segQuality = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_seg_container)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        segQuality.addView(btnQStd, LinearLayout.LayoutParams(dp(58), dp(28)))
+        segQuality.addView(btnQFhd, LinearLayout.LayoutParams(dp(62), dp(28)).apply { marginStart = dp(2) })
         val rowQuality = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -587,8 +615,8 @@ class ControlActivity : Activity() {
             setTextColor(gray)
             setSingleLine(true)
         })
-        rowQuality.addView(btnQStd, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(6) })
-        rowQuality.addView(btnQFhd, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
+        rowQuality.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        rowQuality.addView(segQuality, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)))
         card.addView(
             rowQuality,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -596,43 +624,56 @@ class ControlActivity : Activity() {
             }
         )
 
-        // 录制控制（一行三个：视频录制 + 配套的切换摄像头 + 音频录制）
-        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 11.5f) { }
+        // 录制控制（一行三个：视频录制 + 配套的切换摄像头 + 音频录制；主操作实心色，次要操作浅灰）
+        val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
-        val btnSwitch = makeButton("切换摄像头", R.drawable.bg_btn_light, dark, 11.5f) { }
-        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 11.5f) { }
+        val btnSwitch = makeButton("切换摄像头", R.drawable.bg_btn_gray, Color.parseColor("#3C4043"), 11.5f) { }
+        val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnAudio.setTypeface(Typeface.DEFAULT_BOLD)
         val rowRec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(34), 1f))
-        rowRec.addView(btnSwitch, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(4) })
-        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginStart = dp(8) })
+        rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(36), 1f))
+        rowRec.addView(btnSwitch, LinearLayout.LayoutParams(0, dp(36), 0.82f).apply { marginStart = dp(6) })
+        rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
         card.addView(
             rowRec,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
+                topMargin = dp(7)
             }
         )
-        // 查看 / 缓存（两行 2×2，按钮加大避免误触上面录制按钮）
-        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
-        val rowView1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowView1.addView(btnLive, LinearLayout.LayoutParams(0, dp(36), 1f))
-        rowView1.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
-        card.addView(
-            rowView1,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(9)
+
+        // 查看 / 缓存：2×2 面板（中间细分隔线，不再是 4 个独立的大按钮）
+        val btnLive = makeFlatButton("实时画面", 12.5f)
+        val btnLiveAudio = makeFlatButton("实时音频", 12.5f)
+        val btnLocal = makeFlatButton("本地缓存", 12.5f)
+        val btnCloud = makeFlatButton("云端缓存", 12.5f)
+        val viewGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_grid_container)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        fun gridRow(a: TextView, b: TextView): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            row.addView(a, LinearLayout.LayoutParams(0, dp(37), 1f))
+            row.addView(View(this).apply { setBackgroundColor(dividerColor) }, LinearLayout.LayoutParams(dp(1), dp(20)))
+            row.addView(b, LinearLayout.LayoutParams(0, dp(37), 1f))
+            return row
+        }
+        viewGrid.addView(gridRow(btnLive, btnLiveAudio))
+        viewGrid.addView(
+            View(this).apply { setBackgroundColor(dividerColor) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
             }
         )
-        val rowView2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowView2.addView(btnLocal, LinearLayout.LayoutParams(0, dp(36), 1f))
-        rowView2.addView(btnCloud, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
+        viewGrid.addView(gridRow(btnLocal, btnCloud))
         card.addView(
-            rowView2,
+            viewGrid,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
+                topMargin = dp(7)
             }
         )
 
@@ -793,15 +834,25 @@ class ControlActivity : Activity() {
         setAlphaIfChanged(r.btnLocal, if (viewOk) 1f else 0.4f)
         val pcOk = Prefs.pcUrl(this).isNotEmpty()
         setAlphaIfChanged(r.btnCloud, if (pcOk) 1f else 0.4f)
-        // 录制画质按钮选中态
-        val dark = Color.parseColor("#1A1C1E")
+        // 录制画质分段开关选中态
         val q = if (dev.isSelf) Prefs.videoQuality(this) else (live?.quality ?: Prefs.QUALITY_STANDARD)
         fun styleQ(btn: TextView, text: String, selected: Boolean) {
-            applyBgButton(btn, text, if (selected) R.drawable.bg_btn_green else R.drawable.bg_btn_light, recEnabled)
-            val color = if (selected) Color.WHITE else dark
+            setTextIfChanged(btn, text)
+            val bg = if (selected) R.drawable.bg_seg_selected else 0
+            if (bg == 0) {
+                if (btn.tag != null) {
+                    btn.background = null
+                    btn.tag = null
+                }
+            } else if ((btn.tag as? Int) != bg) {
+                btn.setBackgroundResource(bg)
+                btn.tag = bg
+            }
+            val color = if (selected) Color.WHITE else Color.parseColor("#3C4043")
             if (btn.currentTextColor != color) btn.setTextColor(color)
             val style = if (selected) Typeface.BOLD else Typeface.NORMAL
             if (btn.typeface?.style != style) btn.setTypeface(Typeface.DEFAULT, style)
+            setAlphaIfChanged(btn, if (recEnabled) 1f else 0.4f)
         }
         styleQ(r.btnQStd, "标准", q == Prefs.QUALITY_STANDARD)
         styleQ(r.btnQFhd, "全高清", q == Prefs.QUALITY_FHD)
