@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 录制中：浅绿色磨砂玻璃球 -->
+    <!-- 录制中：浅绿色磨砂玻璃球（更透明：约 65% → 45%） -->
     <item>
         <shape android:shape="oval">
             <gradient
                 android:angle="270"
-                android:centerColor="#E1F5E9FF"
-                android:endColor="#C6E8D4FB"
-                android:startColor="#F2FFFFFF"
+                android:centerColor="#8CDEF4E6"
+                android:endColor="#73C4E1D0"
+                android:startColor="#A6FFFFFF"
                 android:type="linear" />
             <stroke
                 android:width="1.5dp"
-                android:color="#F0FFFFFF" />
+                android:color="#BFF2FFF8" />
         </shape>
     </item>
     <item
@@ -23,7 +23,7 @@
             <gradient
                 android:endColor="#00FFFFFF"
                 android:gradientRadius="38dp"
-                android:startColor="#99FFFFFF"
+                android:startColor="#73FFFFFF"
                 android:type="radial" />
         </shape>
     </item>

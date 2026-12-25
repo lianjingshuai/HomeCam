@@ -42,7 +42,7 @@
             android:fillType="evenOdd"
             android:pathData="M54,46a13,13 0 1,0 0,26a13,13 0 1,0 0,-26zM54,49a10,10 0 1,1 0,20a10,10 0 1,1 0,-20z" />
         <path
-            android:fillColor="#FFFF4D5E"
+            android:fillColor="#FFD7DDE6"
             android:pathData="M54,52a7,7 0 1,0 0,14a7,7 0 1,0 0,-14z" />
         <path
             android:fillColor="#CCFFFFFF"
