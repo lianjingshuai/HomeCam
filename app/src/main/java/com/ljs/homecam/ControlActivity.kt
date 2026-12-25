@@ -583,20 +583,27 @@ class ControlActivity : Activity() {
                 topMargin = dp(7)
             }
         )
-        // 查看 / 缓存（一行 4 个紧凑按钮）
-        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 11f) { }
-        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 11f) { }
-        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 11f) { }
-        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 11f) { }
-        val rowView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        rowView.addView(btnLive, LinearLayout.LayoutParams(0, dp(28), 1f))
-        rowView.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
-        rowView.addView(btnLocal, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
-        rowView.addView(btnCloud, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
+        // 查看 / 缓存（两行 2×2，按钮加大避免误触上面录制按钮）
+        val btnLive = makeButton("实时画面", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnLiveAudio = makeButton("实时音频", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnLocal = makeButton("本地缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val btnCloud = makeButton("云端缓存", R.drawable.bg_btn_light, dark, 12.5f) { }
+        val rowView1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowView1.addView(btnLive, LinearLayout.LayoutParams(0, dp(36), 1f))
+        rowView1.addView(btnLiveAudio, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
         card.addView(
-            rowView,
+            rowView1,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(5)
+                topMargin = dp(9)
+            }
+        )
+        val rowView2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowView2.addView(btnLocal, LinearLayout.LayoutParams(0, dp(36), 1f))
+        rowView2.addView(btnCloud, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
+        card.addView(
+            rowView2,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
             }
         )
 
@@ -772,24 +779,94 @@ class ControlActivity : Activity() {
         return st
     }
 
+    /** 操作确认弹窗（录制/切换摄像头等会改变手机状态的操作先确认，防误触） */
+    private fun confirmAction(message: String, onOk: () -> Unit) {
+        try {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("确认操作")
+                .setMessage(message)
+                .setPositiveButton("确定") { d, _ ->
+                    try {
+                        d.dismiss()
+                    } catch (_: Exception) {
+                    }
+                    onOk()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        } catch (_: Exception) {
+            onOk()
+        }
+    }
+
     private fun onCardVideoClick(dev: Devices.Dev) {
         if (dev.isSelf) {
-            onVideoButton()
+            val active = recordingActive()
+            val label = when {
+                active && !CamState.audioOnly -> "停止视频录制"
+                active && CamState.audioOnly -> "切换到视频录制"
+                else -> "开始视频录制"
+            }
+            confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+                onVideoButton()
+            }
             return
         }
         val st = reachableStatus(dev) ?: return
-        val action = if (st.recording && !st.audioOnly) "stop" else "start_video"
-        sendRemoteControl(dev, action, if (action == "stop") "停止录制" else "开始视频录制")
+        val action: String
+        val label: String
+        when {
+            st.recording && !st.audioOnly -> {
+                action = "stop"
+                label = "停止视频录制"
+            }
+            st.recording && st.audioOnly -> {
+                action = "start_video"
+                label = "切换到视频录制"
+            }
+            else -> {
+                action = "start_video"
+                label = "开始视频录制"
+            }
+        }
+        confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+            sendRemoteControl(dev, action, label)
+        }
     }
 
     private fun onCardAudioClick(dev: Devices.Dev) {
         if (dev.isSelf) {
-            onAudioButton()
+            val active = recordingActive()
+            val label = when {
+                active && CamState.audioOnly -> "停止音频录制"
+                active && !CamState.audioOnly -> "切换到音频录制"
+                else -> "开始音频录制"
+            }
+            confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+                onAudioButton()
+            }
             return
         }
         val st = reachableStatus(dev) ?: return
-        val action = if (st.recording && st.audioOnly) "stop" else "start_audio"
-        sendRemoteControl(dev, action, if (action == "stop") "停止录制" else "开始音频录制")
+        val action: String
+        val label: String
+        when {
+            st.recording && st.audioOnly -> {
+                action = "stop"
+                label = "停止音频录制"
+            }
+            st.recording && !st.audioOnly -> {
+                action = "start_audio"
+                label = "切换到音频录制"
+            }
+            else -> {
+                action = "start_audio"
+                label = "开始音频录制"
+            }
+        }
+        confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+            sendRemoteControl(dev, action, label)
+        }
     }
 
     private fun onCardSwitchClick(dev: Devices.Dev) {
@@ -797,7 +874,9 @@ class ControlActivity : Activity() {
             if (CamState.audioOnly) {
                 Toast.makeText(this, "本机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             } else {
-                CamService.instance?.switchCamera()
+                confirmAction("确定对「${dev.name}」执行「切换前后摄像头」吗？") {
+                    CamService.instance?.switchCamera()
+                }
             }
             return
         }
@@ -806,7 +885,9 @@ class ControlActivity : Activity() {
             Toast.makeText(this, "该手机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             return
         }
-        sendRemoteControl(dev, "switch_camera", "切换前后摄像头")
+        confirmAction("确定对「${dev.name}」执行「切换前后摄像头」吗？") {
+            sendRemoteControl(dev, "switch_camera", "切换前后摄像头")
+        }
     }
 
     private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String) {
