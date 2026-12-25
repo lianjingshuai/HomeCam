@@ -12,6 +12,7 @@ import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.ljs.homecam.Prefs
 import com.ljs.homecam.R
@@ -28,6 +29,7 @@ import java.nio.ByteBuffer
  */
 class LiveActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surf: SurfaceView
+    private lateinit var videoContainer: FrameLayout
     private lateinit var info: TextView
     @Volatile private var running = false
     private var thread: Thread? = null
@@ -56,8 +58,12 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         volumeControlStream = AudioManager.STREAM_MUSIC
         setContentView(R.layout.activity_live)
         surf = findViewById(R.id.surfLive)
+        videoContainer = findViewById(R.id.videoContainer)
         info = findViewById(R.id.txtLiveInfo)
         surf.holder.addCallback(this)
+        videoContainer.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            fitVideoSize(r - l, b - t)
+        }
         findViewById<Button>(R.id.btnReconnect).setOnClickListener { connect() }
         val chk = findViewById<CheckBox>(R.id.chkVoiceEnhance)
         chk.isChecked = Prefs.voiceEnhance(this)
@@ -78,6 +84,29 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
     }
 
     // ---------- SurfaceView ----------
+
+    /** 视频固定 1080x1920（9:16），按比例适配容器并居中，避免被拉伸/挤压变形 */
+    private fun fitVideoSize(cw: Int, ch: Int) {
+        if (cw <= 0 || ch <= 0) return
+        val videoRatio = 1080f / 1920f
+        val containerRatio = cw.toFloat() / ch.toFloat()
+        val w: Int
+        val h: Int
+        if (containerRatio > videoRatio) {
+            h = ch
+            w = (ch * videoRatio).toInt()
+        } else {
+            w = cw
+            h = (cw / videoRatio).toInt()
+        }
+        val lp = surf.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.width != w || lp.height != h) {
+            lp.width = w
+            lp.height = h
+            lp.gravity = android.view.Gravity.CENTER
+            surf.layoutParams = lp
+        }
+    }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         try {

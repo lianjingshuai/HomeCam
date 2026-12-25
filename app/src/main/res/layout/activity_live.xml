@@ -5,21 +5,34 @@
     android:background="#000000"
     android:orientation="vertical">
 
+    <!-- 固定两行高度：连接中(两行) → 实时画面 fps(一行) 切换时高度不变，不引起画面跳动 -->
     <TextView
         android:id="@+id/txtLiveInfo"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#22000000"
+        android:ellipsize="end"
+        android:lines="2"
+        android:maxLines="2"
         android:padding="8dp"
         android:text="连接中…"
         android:textColor="#FFFFFF"
         android:textSize="14sp" />
 
-    <SurfaceView
-        android:id="@+id/surfLive"
+    <!-- 视频 1080x1920（9:16）：容器占满剩余空间，SurfaceView 按 9:16 居中适配，不拉伸变形 -->
+    <FrameLayout
+        android:id="@+id/videoContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:background="#000000">
+
+        <SurfaceView
+            android:id="@+id/surfLive"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
+    </FrameLayout>
 
     <CheckBox
         android:id="@+id/chkVoiceEnhance"
