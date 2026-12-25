@@ -779,21 +779,61 @@ class ControlActivity : Activity() {
         return st
     }
 
-    /** 操作确认弹窗（录制/切换摄像头等会改变手机状态的操作先确认，防误触） */
+    /** 操作确认弹窗（自绘白底深色文字，避免系统 AlertDialog 主题文字变白看不见；防误触） */
     private fun confirmAction(message: String, onOk: () -> Unit) {
         try {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("确认操作")
-                .setMessage(message)
-                .setPositiveButton("确定") { d, _ ->
-                    try {
-                        d.dismiss()
-                    } catch (_: Exception) {
-                    }
-                    onOk()
+            val d = resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * d).toInt()
+            val dark = Color.parseColor("#1A1C1E")
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_dialog)
+                setPadding(dp(18), dp(16), dp(18), dp(14))
+            }
+            root.addView(TextView(this).apply {
+                text = "确认操作"
+                textSize = 15f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(dark)
+            })
+            root.addView(TextView(this).apply {
+                text = message
+                textSize = 13f
+                setTextColor(Color.parseColor("#2B3440"))
+                setPadding(0, dp(10), 0, 0)
+                setLineSpacing(dp(3).toFloat(), 1f)
+            })
+            val dlg = Dialog(this)
+            dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            dlg.setContentView(root)
+            dlg.setCanceledOnTouchOutside(true)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnCancel = makeButton("取消", R.drawable.bg_btn_gray, Color.parseColor("#3C4043"), 13f) {
+                dlg.dismiss()
+            }
+            val btnOk = makeButton("确定", R.drawable.bg_btn_green, Color.WHITE, 13f) {
+                dlg.dismiss()
+                onOk()
+            }
+            btnOk.setTypeface(Typeface.DEFAULT_BOLD)
+            row.addView(btnCancel, LinearLayout.LayoutParams(0, dp(38), 1f))
+            row.addView(btnOk, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) })
+            root.addView(
+                row,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(14)
                 }
-                .setNegativeButton("取消", null)
-                .show()
+            )
+            dlg.show()
+            val dm = resources.displayMetrics
+            val w = (dm.widthPixels * 0.86f).toInt()
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST)
+            )
+            val h = if (root.measuredHeight > 0) root.measuredHeight else LinearLayout.LayoutParams.WRAP_CONTENT
+            dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            dlg.window?.setLayout(w, h)
         } catch (_: Exception) {
             onOk()
         }
