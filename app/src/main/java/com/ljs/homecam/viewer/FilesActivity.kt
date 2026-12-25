@@ -12,12 +12,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -33,6 +33,8 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -47,9 +49,9 @@ class FilesActivity : Activity() {
     private var device = ""
     private lateinit var adapter: FileAdapter
     private lateinit var txtMsg: TextView
-    private lateinit var btnSelect: Button
-    private lateinit var btnDownload: Button
-    private lateinit var btnRefresh: Button
+    private lateinit var btnSelect: TextView
+    private lateinit var btnDownload: TextView
+    private lateinit var btnRefresh: TextView
     private lateinit var tabVideo: TextView
     private lateinit var tabAudio: TextView
     private val names = ArrayList<String>()
@@ -163,12 +165,12 @@ class FilesActivity : Activity() {
     private fun updateTabs() {
         fun style(tv: TextView, on: Boolean) {
             if (on) {
-                tv.setBackgroundResource(R.drawable.bg_tab_on)
-                tv.setTextColor(Color.parseColor("#111111"))
+                tv.setBackgroundResource(R.drawable.bg_tab_on_dark)
+                tv.setTextColor(Color.parseColor("#FFFFFF"))
                 tv.setTypeface(tv.typeface, Typeface.BOLD)
             } else {
                 tv.background = null
-                tv.setTextColor(Color.parseColor("#CCCCCC"))
+                tv.setTextColor(Color.parseColor("#9AA6B2"))
                 tv.setTypeface(tv.typeface, Typeface.NORMAL)
             }
         }
@@ -197,6 +199,9 @@ class FilesActivity : Activity() {
         btnDownload.isEnabled = selectMode && selected.isNotEmpty() && !downloadingActive
         btnRefresh.isEnabled = !downloadingActive
         btnSelect.isEnabled = !downloadingActive
+        btnDownload.alpha = if (btnDownload.isEnabled) 1f else 0.4f
+        btnSelect.alpha = if (downloadingActive) 0.4f else 1f
+        btnRefresh.alpha = if (downloadingActive) 0.4f else 1f
         tabVideo.isEnabled = !downloadingActive
         tabAudio.isEnabled = !downloadingActive
         tabVideo.alpha = if (downloadingActive) 0.5f else 1f
@@ -445,43 +450,98 @@ class FilesActivity : Activity() {
     // ---------------- 列表适配器 ----------------
 
     private inner class FileAdapter : BaseAdapter() {
+        private val d = resources.displayMetrics.density
+        private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+
+        private inner class Holder(val chk: CheckBox, val name: TextView, val meta: TextView)
+
+        private fun dp(v: Int): Int = (v * d).toInt()
+
         override fun getCount(): Int = names.size
         override fun getItem(position: Int): Any = names[position]
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val d = resources.displayMetrics.density
-            val row: LinearLayout
-            val chk: CheckBox
-            val tv: TextView
-            if (convertView is LinearLayout) {
-                row = convertView
-                chk = row.getChildAt(0) as CheckBox
-                tv = row.getChildAt(1) as TextView
+            val outer: LinearLayout
+            val h: Holder
+            if (convertView is LinearLayout && convertView.tag is Holder) {
+                outer = convertView
+                h = outer.tag as Holder
             } else {
-                row = LinearLayout(this@FilesActivity)
-                row.orientation = LinearLayout.HORIZONTAL
-                row.gravity = Gravity.CENTER_VERTICAL
-                row.setPadding((8 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
-                chk = CheckBox(this@FilesActivity)
+                outer = LinearLayout(this@FilesActivity)
+                outer.orientation = LinearLayout.VERTICAL
+                outer.setPadding(0, 0, 0, dp(8))
+
+                val card = LinearLayout(this@FilesActivity)
+                card.orientation = LinearLayout.HORIZONTAL
+                card.gravity = Gravity.CENTER_VERTICAL
+                card.setBackgroundResource(R.drawable.bg_list_card)
+                card.setPadding(dp(12), dp(11), dp(12), dp(11))
+
+                val chk = CheckBox(this@FilesActivity)
                 chk.isFocusable = false
                 chk.isClickable = false
-                row.addView(chk, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                tv = TextView(this@FilesActivity)
-                tv.setTextColor(0xFFFFFFFF.toInt())
-                tv.textSize = 14f
-                row.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                chk.minHeight = 0
+                chk.minWidth = 0
+                chk.setPadding(0, 0, 0, 0)
+                chk.setButtonDrawable(R.drawable.cb_selector)
+                val chkLp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                chkLp.marginEnd = dp(8)
+                card.addView(chk, chkLp)
+
+                val col = LinearLayout(this@FilesActivity)
+                col.orientation = LinearLayout.VERTICAL
+                val name = TextView(this@FilesActivity)
+                name.setTextColor(0xFFFFFFFF.toInt())
+                name.textSize = 14f
+                name.typeface = Typeface.DEFAULT_BOLD
+                name.includeFontPadding = false
+                name.maxLines = 1
+                name.ellipsize = TextUtils.TruncateAt.MIDDLE
+                col.addView(name, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+                val meta = TextView(this@FilesActivity)
+                meta.setTextColor(0xFF9AA6B2.toInt())
+                meta.textSize = 11.5f
+                meta.includeFontPadding = false
+                meta.maxLines = 1
+                meta.ellipsize = TextUtils.TruncateAt.END
+                meta.setPadding(0, dp(4), 0, 0)
+                col.addView(meta, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+                card.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                outer.addView(card, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ))
+
+                h = Holder(chk, name, meta)
+                outer.tag = h
             }
+
             val o = items[position]
             val n = o.optString("name")
             val size = fmtSize(o.optLong("size"))
+            val mt = o.optLong("mtime", 0L)
+            val timeStr = if (mt > 0) timeFmt.format(Date(mt * 1000L)) else ""
             var suffix = ""
-            if (downloaded.contains(n)) suffix = "  ✓已下载"
-            else if (downloading.contains(n)) suffix = "  ↓下载中…"
-            tv.text = "$n\n$size$suffix"
-            chk.visibility = if (selectMode) View.VISIBLE else View.GONE
-            chk.isChecked = selected.contains(n)
-            return row
+            var metaColor = 0xFF9AA6B2.toInt()
+            if (downloaded.contains(n)) {
+                suffix = " · ✓ 已下载"
+                metaColor = 0xFF4CD07D.toInt()
+            } else if (downloading.contains(n)) {
+                suffix = " · ↓ 下载中…"
+                metaColor = 0xFF6CC0FF.toInt()
+            }
+            h.name.text = n
+            h.meta.text = (if (timeStr.isEmpty()) size else "$size · $timeStr") + suffix
+            h.meta.setTextColor(metaColor)
+            h.chk.visibility = if (selectMode) View.VISIBLE else View.GONE
+            h.chk.isChecked = selected.contains(n)
+            return outer
         }
     }
 

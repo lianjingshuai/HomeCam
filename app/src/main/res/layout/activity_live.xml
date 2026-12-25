@@ -65,6 +65,13 @@
             android:id="@+id/chkVoiceEnhance"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:button="@drawable/cb_selector"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="0dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="0dp"
+            android:paddingBottom="0dp"
             android:text="人声增强（自动放大 + 降噪）"
             android:textColor="#FFFFFF"
             android:textSize="11.5sp" />

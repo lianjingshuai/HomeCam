@@ -4,7 +4,6 @@ import android.app.Activity
 import android.media.AudioManager
 import android.os.Bundle
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.TextView
 import com.ljs.homecam.Prefs
@@ -37,7 +36,7 @@ class AudioActivity : Activity() {
             Prefs.setVoiceEnhance(this, checked)
             connect()
         }
-        findViewById<Button>(R.id.btnAudioReconnect).setOnClickListener { connect() }
+        findViewById<TextView>(R.id.btnAudioReconnect).setOnClickListener { connect() }
     }
 
     override fun onResume() {
