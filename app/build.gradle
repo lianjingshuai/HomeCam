@@ -18,8 +18,8 @@ android {
         applicationId "com.ljs.homecam"
         minSdk 24
         targetSdk 34
-        versionCode 73
-        versionName "1.4.7"
+        versionCode 74
+        versionName "1.4.8"
     }
 
     signingConfigs {

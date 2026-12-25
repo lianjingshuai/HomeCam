@@ -1936,7 +1936,7 @@ class RecorderEngine(
             if (EGL14.eglMakeCurrent(eglDisplay, encEglSurface, encEglSurface, eglContext)) {
                 try {
                     GLES20.glViewport(0, 0, VW, VH)
-                    drawScene(VW, VH)
+                    drawScene(VW, VH, mirror = facingFront)
                     EGL14.eglSwapBuffers(eglDisplay, encEglSurface)
                 } catch (e: Exception) {
                     if (frameCount < 5) Log.w(TAG, "draw enc err: ${e.message}")
@@ -2120,7 +2120,7 @@ class RecorderEngine(
         if (fbo == 0) return
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
         GLES20.glViewport(0, 0, LIVE_W, LIVE_H)
-        drawScene(LIVE_W, LIVE_H)
+        drawScene(LIVE_W, LIVE_H, mirror = facingFront)
         buf.rewind()
         GLES20.glReadPixels(0, 0, LIVE_W, LIVE_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
