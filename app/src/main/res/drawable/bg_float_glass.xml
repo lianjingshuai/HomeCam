@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 纯半透明白色玻璃球：顶部 35% → 中间 28% → 底部 20% alpha，无额外高光块 -->
+    <!-- 第一层：整体白色 25% 透明 -->
     <item>
         <shape android:shape="oval">
-            <gradient
-                android:angle="270"
-                android:centerColor="#47EAF4FD"
-                android:endColor="#33DCE9F6"
-                android:startColor="#59FFFFFF"
-                android:type="linear" />
+            <solid android:color="#40FFFFFF" />
+        </shape>
+    </item>
+    <!-- 第二层：整体黑色 25% 透明 + 1dp 白色细亮边 -->
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#40000000" />
             <stroke
                 android:width="1dp"
                 android:color="#99FFFFFF" />

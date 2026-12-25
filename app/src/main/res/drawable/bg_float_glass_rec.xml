@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 录制中：浅绿色纯半透明玻璃球，无额外高光块 -->
+    <!-- 录制中：同样两层均匀半透明（白色 25% + 黑色 25%） -->
     <item>
         <shape android:shape="oval">
-            <gradient
-                android:angle="270"
-                android:centerColor="#47E2F7EA"
-                android:endColor="#33CBE8D8"
-                android:startColor="#59FFFFFF"
-                android:type="linear" />
+            <solid android:color="#40FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#40000000" />
             <stroke
                 android:width="1dp"
-                android:color="#A6F2FFF8" />
+                android:color="#B3F2FFF8" />
         </shape>
     </item>
 </layer-list>
