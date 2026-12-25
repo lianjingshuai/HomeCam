@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,16 +17,25 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import com.ljs.homecam.cam.RecorderEngine
+import com.ljs.homecam.net.HomeHttpServer
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: SurfaceView
     private lateinit var rootContainer: FrameLayout
     private lateinit var floatBar: View
+    private lateinit var txtStatus: TextView
+    private lateinit var txtTotal: TextView
+    private lateinit var txtLocal: TextView
+    private lateinit var txtUploading: TextView
+    private lateinit var txtRate: TextView
+    private lateinit var txtUploaded: TextView
     private var lastFloatState = -1
     private val ui = Handler(Looper.getMainLooper())
     private var attachedEngine: RecorderEngine? = null
@@ -44,6 +54,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         preview = findViewById(R.id.preview)
         rootContainer = findViewById(R.id.rootContainer)
         floatBar = findViewById(R.id.floatBar)
+        txtStatus = findViewById(R.id.txtStatus)
+        txtTotal = findViewById(R.id.txtTotal)
+        txtLocal = findViewById(R.id.txtLocal)
+        txtUploading = findViewById(R.id.txtUploading)
+        txtRate = findViewById(R.id.txtRate)
+        txtUploaded = findViewById(R.id.txtUploaded)
         preview.holder.addCallback(this)
         setupFloatBar()
         handleIntentConfig(intent)
@@ -306,6 +322,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         eng.setPreviewSurface(preview.holder.surface)
     }
 
+    private fun pendingSegMs(now: Long): Long {
+        if (!CamState.recording) return 0L
+        val st = CamService.instance?.engine?.segmentStartMs ?: 0L
+        return if (st > 0) (now - st).coerceAtLeast(0) else 0L
+    }
+
     /** 本地待上传文件数：视频 mp4 与纯音频 m4a 分开数 */
     private fun localCounts(): Pair<Int, Int> {
         val base = getExternalFilesDir(null) ?: filesDir
@@ -366,16 +388,50 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }, "hc-stats-backfill").start()
     }
 
+    private fun setFloatText(tv: TextView, s: String) {
+        if (tv.text.toString() != s) tv.text = s
+    }
+
     private fun refreshUi() {
         attachPreview()
-        // 圆形悬浮按钮状态：未录制蓝色，录制中绿色（具体数据在控制页面查看）
+        val now = System.currentTimeMillis()
         val active = CamState.recording || CamService.instance?.engine != null
+        // 状态行
+        if (CamState.recording && CamState.sessionStartMs > 0) {
+            val sessionSec = ((now - CamState.sessionStartMs) / 1000).coerceAtLeast(0)
+            val dur = HomeHttpServer.fmtDuration(sessionSec)
+            val text = if (CamState.audioOnly) "● $dur 音" else "● $dur"
+            setFloatText(txtStatus, text)
+            txtStatus.setTextColor(Color.parseColor("#FF067A43"))
+        } else {
+            setFloatText(txtStatus, "○ 未录制")
+            txtStatus.setTextColor(Color.parseColor("#FF1F2937"))
+        }
+        // 累计录制 / 本地待传 / 正在上传 / 上传速度 / 上传成功
+        val pMs = pendingSegMs(now)
+        val totalSec = (Prefs.statRecordMs(this) + pMs) / 1000
+        setFloatText(txtTotal, "累计录制 ${HomeHttpServer.fmtDuration(totalSec)}")
+        val (lv, la) = localCounts()
+        setFloatText(txtLocal, "本地待传 ${lv + la} 段")
+        setFloatText(txtUploading, "正在上传 ${CamState.uploadingCount} 段")
+        setFloatText(txtRate, "上传速度 ${fmtRate(CamState.uploadBps)}")
+        setFloatText(txtUploaded, "上传成功 ${Prefs.statUploadedVideo(this) + Prefs.statUploadedAudio(this)} 段")
+        // 玻璃球底色：未录制烟色玻璃，录制中绿色玻璃
         val state = if (active) 1 else 0
         if (state != lastFloatState || floatBar.tag != state) {
             lastFloatState = state
             floatBar.tag = state
-            floatBar.setBackgroundResource(if (active) R.drawable.bg_float_ball_rec else R.drawable.bg_float_ball)
+            floatBar.setBackgroundResource(if (active) R.drawable.bg_float_glass_rec else R.drawable.bg_float_glass)
             floatBar.contentDescription = if (active) "记录仪：录制中，点击打开控制页面" else "记录仪：未录制，点击打开控制页面"
+        }
+    }
+
+    private fun fmtRate(bps: Long): String {
+        return when {
+            bps >= 1024L * 1024L -> String.format(Locale.US, "%.2fMB/s", bps / 1024.0 / 1024.0)
+            bps >= 1024L -> "${bps / 1024}KB/s"
+            bps > 0L -> "${bps}B/s"
+            else -> "0KB/s"
         }
     }
 }

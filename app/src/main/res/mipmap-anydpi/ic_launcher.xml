@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 玻璃后的模糊蓝色背景 -->
+    <path android:pathData="M28,2h52a26,26 0 0,1 26,26v52a26,26 0 0,1 -26,26H28a26,26 0 0,1 -26,-26V28a26,26 0 0,1 26,-26z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="98"
+                android:endY="104"
+                android:startX="8"
+                android:startY="4"
+                android:type="linear">
+                <item android:color="#FF8AD7FF" android:offset="0" />
+                <item android:color="#FF3E8BF2" android:offset="0.5" />
+                <item android:color="#FF1A4FC0" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 模糊光斑 1：左上柔白 -->
+    <path android:pathData="M36,2a30,30 0 1,0 0,60a30,30 0 1,0 0,-60z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="36"
+                android:centerY="32"
+                android:gradientRadius="30"
+                android:type="radial">
+                <item android:color="#73FFFFFF" android:offset="0" />
+                <item android:color="#00FFFFFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 模糊光斑 2：右上浅青 -->
+    <path android:pathData="M82,14a24,24 0 1,0 0,48a24,24 0 1,0 0,-48z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="82"
+                android:centerY="38"
+                android:gradientRadius="24"
+                android:type="radial">
+                <item android:color="#66A8E8FF" android:offset="0" />
+                <item android:color="#00A8E8FF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 模糊光斑 3：左下淡紫 -->
+    <path android:pathData="M26,62a26,26 0 1,0 0,52a26,26 0 1,0 0,-52z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="26"
+                android:centerY="88"
+                android:gradientRadius="26"
+                android:type="radial">
+                <item android:color="#4DBAADFF" android:offset="0" />
+                <item android:color="#00BAADFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 磨砂玻璃奶白罩层：上亮、下略暗（vivo 风格） -->
+    <path android:pathData="M28,2h52a26,26 0 0,1 26,26v52a26,26 0 0,1 -26,26H28a26,26 0 0,1 -26,-26V28a26,26 0 0,1 26,-26z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="108"
+                android:startX="54"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#59FFFFFF" android:offset="0" />
+                <item android:color="#14FFFFFF" android:offset="0.5" />
+                <item android:color="#26FFFFFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 顶部玻璃高光 -->
+    <path
+        android:fillColor="#40FFFFFF"
+        android:pathData="M22,21a28,9 0 1,0 56,0a28,9 0 1,0 -56,0z" />
+
+    <!-- 相机顶部取景凸起 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M45,24h18a5,5 0 0,1 5,5v13H40V29a5,5 0 0,1 5,-5z" />
+
+    <!-- 相机机身 -->
+    <path android:pathData="M29,33h50a12,12 0 0,1 12,12v29a12,12 0 0,1 -12,12H29a12,12 0 0,1 -12,-12V45a12,12 0 0,1 12,-12z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="86"
+                android:startX="54"
+                android:startY="33"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0" />
+                <item android:color="#FFE3F0FF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 镜头：深蓝镜片 + 内圈反光 + 红色录制圆点 + 白色高光 -->
+    <path
+        android:fillColor="#FF0E49B8"
+        android:pathData="M54,43a16,16 0 1,0 0,32a16,16 0 1,0 0,-32z" />
+    <path
+        android:fillColor="#33FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,46a13,13 0 1,0 0,26a13,13 0 1,0 0,-26zM54,49a10,10 0 1,1 0,20a10,10 0 1,1 0,-20z" />
+    <path
+        android:fillColor="#FFFF4D5E"
+        android:pathData="M54,52a7,7 0 1,0 0,14a7,7 0 1,0 0,-14z" />
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M47.5,49.9a2.6,2.6 0 1,0 0,5.2a2.6,2.6 0 1,0 0,-5.2z" />
+
+    <!-- 玻璃亮边 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,3h52a25,25 0 0,1 25,25v52a25,25 0 0,1 -25,25H28a25,25 0 0,1 -25,-25V28a25,25 0 0,1 25,-25z"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeWidth="2.5" />
+</vector>

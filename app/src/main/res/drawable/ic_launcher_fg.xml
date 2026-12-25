@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 相机前景缩小到自适应图标安全区（中心 66dp 内） -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.66"
+        android:scaleY="0.66">
+
+        <!-- 相机顶部取景凸起 -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M45,24h18a5,5 0 0,1 5,5v13H40V29a5,5 0 0,1 5,-5z" />
+
+        <!-- 相机机身 -->
+        <path android:pathData="M29,33h50a12,12 0 0,1 12,12v29a12,12 0 0,1 -12,12H29a12,12 0 0,1 -12,-12V45a12,12 0 0,1 12,-12z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="86"
+                    android:startX="54"
+                    android:startY="33"
+                    android:type="linear">
+                    <item android:color="#FFFFFFFF" android:offset="0" />
+                    <item android:color="#FFE3F0FF" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 镜头：深蓝镜片 + 内圈反光 + 红色录制圆点 + 白色高光 -->
+        <path
+            android:fillColor="#FF0E49B8"
+            android:pathData="M54,43a16,16 0 1,0 0,32a16,16 0 1,0 0,-32z" />
+        <path
+            android:fillColor="#33FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M54,46a13,13 0 1,0 0,26a13,13 0 1,0 0,-26zM54,49a10,10 0 1,1 0,20a10,10 0 1,1 0,-20z" />
+        <path
+            android:fillColor="#FFFF4D5E"
+            android:pathData="M54,52a7,7 0 1,0 0,14a7,7 0 1,0 0,-14z" />
+        <path
+            android:fillColor="#CCFFFFFF"
+            android:pathData="M47.5,49.9a2.6,2.6 0 1,0 0,5.2a2.6,2.6 0 1,0 0,-5.2z" />
+    </group>
+</vector>
