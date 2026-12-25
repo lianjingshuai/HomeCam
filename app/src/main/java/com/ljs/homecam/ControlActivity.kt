@@ -80,6 +80,7 @@ class ControlActivity : Activity() {
         val chargeW: Double = -1.0,
         val lastError: String = "",
         val uploadStatus: String = "",
+        val quality: String = Prefs.QUALITY_STANDARD,
         val fetchedAt: Long = 0L
     )
 
@@ -98,7 +99,9 @@ class ControlActivity : Activity() {
         val btnLive: TextView,
         val btnLiveAudio: TextView,
         val btnLocal: TextView,
-        val btnCloud: TextView
+        val btnCloud: TextView,
+        val btnQStd: TextView,
+        val btnQFhd: TextView
     )
 
     private lateinit var txtPcLabel: TextView
@@ -287,6 +290,7 @@ class ControlActivity : Activity() {
             chargeW = bat.watts,
             lastError = CamState.lastError,
             uploadStatus = CamState.uploadStatus,
+            quality = Prefs.videoQuality(this),
             fetchedAt = now
         )
     }
@@ -372,6 +376,9 @@ class ControlActivity : Activity() {
                 chargeW = j.optDouble("chargeW", -1.0).let { if (it.isNaN()) -1.0 else it },
                 lastError = j.optString("lastError", ""),
                 uploadStatus = j.optString("uploadStatus", ""),
+                quality = j.optString("quality", Prefs.QUALITY_STANDARD).let {
+                    if (it == Prefs.QUALITY_FHD) Prefs.QUALITY_FHD else Prefs.QUALITY_STANDARD
+                },
                 fetchedAt = System.currentTimeMillis()
             )
         } catch (_: Exception) {
@@ -567,6 +574,28 @@ class ControlActivity : Activity() {
         }
         card.addView(tvErr)
 
+        // 录制画质（标准 / 全高清）：本机直接改，其他手机通过 /control 远程切换
+        val btnQStd = makeButton("标准", R.drawable.bg_btn_light, dark, 11f) { }
+        val btnQFhd = makeButton("全高清", R.drawable.bg_btn_light, dark, 11f) { }
+        val rowQuality = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        rowQuality.addView(TextView(this).apply {
+            text = "录制画质"
+            textSize = 10.5f
+            setTextColor(gray)
+            setSingleLine(true)
+        })
+        rowQuality.addView(btnQStd, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(6) })
+        rowQuality.addView(btnQFhd, LinearLayout.LayoutParams(0, dp(28), 1f).apply { marginStart = dp(4) })
+        card.addView(
+            rowQuality,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(7)
+            }
+        )
+
         // 录制控制（一行三个：视频录制 + 配套的切换摄像头 + 音频录制）
         val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 11.5f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
@@ -580,7 +609,7 @@ class ControlActivity : Activity() {
         card.addView(
             rowRec,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(7)
+                topMargin = dp(6)
             }
         )
         // 查看 / 缓存（两行 2×2，按钮加大避免误触上面录制按钮）
@@ -614,10 +643,13 @@ class ControlActivity : Activity() {
         btnLiveAudio.setOnClickListener { openLiveAudio(dev) }
         btnLocal.setOnClickListener { openLocalCache(dev) }
         btnCloud.setOnClickListener { openCloudCache(dev) }
+        btnQStd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_STANDARD) }
+        btnQFhd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_FHD) }
 
         cardRefs[dev.folder] = CardRefs(
             dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvErr,
-            btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud
+            btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud,
+            btnQStd, btnQFhd
         )
         devicesContainer.addView(
             card,
@@ -761,6 +793,18 @@ class ControlActivity : Activity() {
         setAlphaIfChanged(r.btnLocal, if (viewOk) 1f else 0.4f)
         val pcOk = Prefs.pcUrl(this).isNotEmpty()
         setAlphaIfChanged(r.btnCloud, if (pcOk) 1f else 0.4f)
+        // 录制画质按钮选中态
+        val dark = Color.parseColor("#1A1C1E")
+        val q = if (dev.isSelf) Prefs.videoQuality(this) else (live?.quality ?: Prefs.QUALITY_STANDARD)
+        fun styleQ(btn: TextView, text: String, selected: Boolean) {
+            applyBgButton(btn, text, if (selected) R.drawable.bg_btn_green else R.drawable.bg_btn_light, recEnabled)
+            val color = if (selected) Color.WHITE else dark
+            if (btn.currentTextColor != color) btn.setTextColor(color)
+            val style = if (selected) Typeface.BOLD else Typeface.NORMAL
+            if (btn.typeface?.style != style) btn.setTypeface(Typeface.DEFAULT, style)
+        }
+        styleQ(r.btnQStd, "标准", q == Prefs.QUALITY_STANDARD)
+        styleQ(r.btnQFhd, "全高清", q == Prefs.QUALITY_FHD)
     }
 
     // ---------- 卡片按钮动作 ----------
@@ -930,13 +974,43 @@ class ControlActivity : Activity() {
         }
     }
 
-    private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String) {
+    private fun onCardQualityClick(dev: Devices.Dev, q: String) {
+        val label = Prefs.videoQualityLabel(q)
+        if (dev.isSelf) {
+            if (Prefs.videoQuality(this) == q) {
+                Toast.makeText(this, "本机已是${label}画质", Toast.LENGTH_SHORT).show()
+                return
+            }
+            Prefs.setVideoQuality(this, q)
+            val msg = if (CamState.recording && !CamState.audioOnly) {
+                CamService.instance?.applyQualityChange()
+                "已切换为${label}画质，正在重启视频流"
+            } else {
+                "已切换为${label}画质，下次视频录制起生效"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            val selfDev = devices.firstOrNull { it.isSelf }
+            if (selfDev != null) {
+                statusMap[selfDev.folder] = buildSelfStatus()
+                updateCard(selfDev)
+            }
+            return
+        }
+        val st = reachableStatus(dev) ?: return
+        if (st.quality == q) {
+            Toast.makeText(this, "该手机已是${label}画质", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sendRemoteControl(dev, "set_quality", "切换画质为$label", "&quality=" + URLEncoder.encode(q, "UTF-8"))
+    }
+
+    private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String, extraQuery: String = "") {
         val cam = dev.camUrl ?: return
         Thread({
             var ok = false
             var err = "连接失败"
             try {
-                val c = URL(cam + "/control?action=" + URLEncoder.encode(action, "UTF-8")).openConnection() as HttpURLConnection
+                val c = URL(cam + "/control?action=" + URLEncoder.encode(action, "UTF-8") + extraQuery).openConnection() as HttpURLConnection
                 c.connectTimeout = 3000
                 c.readTimeout = 5000
                 val code = c.responseCode

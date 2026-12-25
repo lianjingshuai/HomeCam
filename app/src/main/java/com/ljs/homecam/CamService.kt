@@ -396,6 +396,14 @@ class CamService : Service() {
         syncEngineState()
     }
 
+    /** 画质设置变更后调用：正在视频录制则收尾当前片段并按新画质重开视频流；仅音频/待机时下次视频录制生效 */
+    fun applyQualityChange() {
+        val e = engine ?: return
+        if (e.isAudioOnly()) return
+        e.restartForQualityChange()
+        syncEngineState()
+    }
+
     fun toggleRecording() {
         val e = engine ?: return
         if (e.recording) e.stopRecording() else e.startRecording()

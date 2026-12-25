@@ -39,6 +39,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.view.Surface
+import com.ljs.homecam.Prefs
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -76,6 +77,14 @@ class RecorderEngine(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val WM_W = 344
         private const val WM_H = 50
+        // 标准（默认，保持原清晰度）：600kbps / 关键帧 4 秒
+        private const val STD_HEVC_BITRATE = 600_000
+        private const val STD_AVC_BITRATE = 600_000
+        private const val STD_IFRAME_SEC = 4
+        // 全高清：1080x1920@30 提高码率并缩短关键帧间隔（实时起播/丢包恢复更快，约 19–30MB/分钟）
+        private const val FHD_HEVC_BITRATE = 2_500_000
+        private const val FHD_AVC_BITRATE = 4_000_000
+        private const val FHD_IFRAME_SEC = 2
         /** 本次进程中 HEVC 封装失败过（MediaMuxer 不接受 HEVC 轨）：之后直接用 AVC，避免反复重试 */
         @Volatile private var hevcBroken = false
     }
@@ -521,6 +530,17 @@ class RecorderEngine(
             lastError = ""
             notifyState()
             openCamera()
+        }
+    }
+
+    /** 录制画质变更：正在视频录制时收尾当前片段并按新画质重开编码器；未录制则下次开始录制时读取新画质 */
+    fun restartForQualityChange() {
+        if (audioOnly) return
+        encHandler.post {
+            if (!released && recording && segmentActive && !ending) {
+                Log.i(TAG, "restart session for quality change")
+                endSession(restart = true)
+            }
         }
     }
 
@@ -1020,17 +1040,21 @@ class RecorderEngine(
     }
 
     /**
-     * 视频编码器：优先 H.265/HEVC（同画质约省一半体积，600kbps≈原 H.264 1Mbps 观感，约 4.5MB/分钟）；
-     * 设备不支持 HEVC 或启动失败就回退 H.264 1Mbps。
+     * 视频编码器：优先 H.265/HEVC（同画质约省一半体积），设备不支持 HEVC 或启动失败就回退 H.264。
+     * 画质取 Prefs.videoQuality：
+     *  - 标准（默认）：HEVC/AVC 600kbps，关键帧 4 秒（保持原观感）
+     *  - 全高清：HEVC 2.5Mbps / AVC 4Mbps，关键帧 2 秒（缓存文件与实时画面同步变清晰）
      */
     private fun createVideoCodec(): Pair<MediaCodec, Surface>? {
+        val fhd = Prefs.videoQuality(ctx) == Prefs.QUALITY_FHD
+        val hevcBitrate = if (fhd) FHD_HEVC_BITRATE else STD_HEVC_BITRATE
+        val avcBitrate = if (fhd) FHD_AVC_BITRATE else STD_AVC_BITRATE
+        val iFrameSec = if (fhd) FHD_IFRAME_SEC else STD_IFRAME_SEC
         val candidates = ArrayList<Triple<String, Int, String>>()
-        // 先尝试 HEVC（同画质约省一半体积）；编码器不存在/启动失败/封装不被接受都会自动回退 H.264 1Mbps
         if (!hevcBroken) {
-            candidates.add(Triple(MediaFormat.MIMETYPE_VIDEO_HEVC, 600_000, "HEVC"))
+            candidates.add(Triple(MediaFormat.MIMETYPE_VIDEO_HEVC, hevcBitrate, "HEVC"))
         }
-        // 回退 H.264 也压到 600kbps（Redmi 6 无 HEVC 时文件约 5MB/分钟，之前 1Mbps 是 ~7.5MB/分钟）
-        candidates.add(Triple(MediaFormat.MIMETYPE_VIDEO_AVC, 600_000, "AVC"))
+        candidates.add(Triple(MediaFormat.MIMETYPE_VIDEO_AVC, avcBitrate, "AVC"))
         for ((mime, bitrate, name) in candidates) {
             var codec: MediaCodec? = null
             try {
@@ -1041,7 +1065,7 @@ class RecorderEngine(
                 )
                 fmt.setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 fmt.setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4)
+                fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameSec)
                 try {
                     fmt.setInteger(
                         MediaFormat.KEY_BITRATE_MODE,
@@ -1056,7 +1080,7 @@ class RecorderEngine(
                 c.setCallback(videoCallback, encHandler)
                 c.start()
                 videoCodecName = name
-                Log.i(TAG, "video encoder: $name bitrate=$bitrate")
+                Log.i(TAG, "video encoder: $name bitrate=$bitrate iframe=${iFrameSec}s quality=${if (fhd) "fhd" else "standard"}")
                 return Pair(c, surf)
             } catch (e: Exception) {
                 Log.w(TAG, "video encoder $name unavailable: ${e.message}")

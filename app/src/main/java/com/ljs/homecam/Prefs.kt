@@ -90,6 +90,21 @@ object Prefs {
     fun recordMode(c: Context): String = sp(c).getString("record_mode", "video") ?: "video"
     fun setRecordMode(c: Context, mode: String) = sp(c).edit().putString("record_mode", mode).apply()
 
+    /** 录制画质："standard"（默认，当前 600kbps / 关键帧 4 秒）或 "fhd"（全高清，更高码率 / 关键帧 2 秒） */
+    const val QUALITY_STANDARD = "standard"
+    const val QUALITY_FHD = "fhd"
+
+    fun videoQuality(c: Context): String {
+        val q = sp(c).getString("video_quality", QUALITY_STANDARD) ?: QUALITY_STANDARD
+        return if (q == QUALITY_FHD) QUALITY_FHD else QUALITY_STANDARD
+    }
+
+    fun setVideoQuality(c: Context, q: String) {
+        sp(c).edit().putString("video_quality", if (q == QUALITY_FHD) QUALITY_FHD else QUALITY_STANDARD).apply()
+    }
+
+    fun videoQualityLabel(q: String): String = if (q == QUALITY_FHD) "全高清" else "标准"
+
     /** 查看端播放实时/历史音频时是否开启人声增强（自动放大 + 降噪），只影响播放不改存档 */
     fun voiceEnhance(c: Context): Boolean = sp(c).getBoolean("voice_enhance", true)
     fun setVoiceEnhance(c: Context, on: Boolean) = sp(c).edit().putBoolean("voice_enhance", on).apply()

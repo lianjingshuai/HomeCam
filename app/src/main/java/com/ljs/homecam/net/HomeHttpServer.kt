@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
  * 录制端内置 HTTP 服务（Tailscale 内网访问）：
  *  GET /ping          存活探测
  *  GET /status        录制状态 JSON（含电量、录制/上传统计等，多手机页面按此显示每台手机的数据）
- *  GET /control?action=start_video|start_audio|stop|switch_camera  远程控制录制（Tailscale 内网内受信任查看端）
+ *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=standard|fhd]  远程控制录制/画质（Tailscale 内网内受信任查看端）
  *  GET /files         本机缓存列表 JSON（?type=audio 列纯音频 m4a，默认视频 mp4）
  *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio 取纯音频）
  *  GET /live.mjpg     实时画面（MJPEG，旧版查看端兼容保留）
@@ -163,7 +163,7 @@ class HomeHttpServer(
         when (path) {
             "/ping" -> respond(out, 200, "text/plain; charset=utf-8", "pong".toByteArray())
             "/status" -> respond(out, 200, "application/json; charset=utf-8", statusJson().toByteArray())
-            "/control" -> handleControl(out, queryParam(query, "action"))
+            "/control" -> handleControl(out, queryParam(query, "action"), queryParam(query, "quality"))
             "/files" -> {
                 val audio = queryParam(query, "type") == "audio"
                 val off = queryParam(query, "offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -225,10 +225,10 @@ class HomeHttpServer(
 
     /**
      * 远程控制（其他手机在控制页面点击本机卡片上的录制按钮时调用）：
-     *  GET /control?action=start_video|start_audio|stop|switch_camera
+     *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=standard|fhd]
      *  返回 {"ok":true,"action":"..."} 或 {"ok":false,"error":"..."}
      */
-    private fun handleControl(out: OutputStream, action: String?) {
+    private fun handleControl(out: OutputStream, action: String?, quality: String? = null) {
         val a = (action ?: "").trim()
         if (CamService.instance == null) {
             respondJson(out, 503, JSONObject().put("ok", false).put("error", "手机端录制服务未运行"))
@@ -292,6 +292,21 @@ class HomeHttpServer(
                 }
                 respondJson(out, 200, JSONObject().put("ok", true).put("action", a))
             }
+            "set_quality" -> {
+                val q = (quality ?: "").trim()
+                if (q != Prefs.QUALITY_STANDARD && q != Prefs.QUALITY_FHD) {
+                    respondJson(out, 400, JSONObject().put("ok", false).put("error", "画质参数错误"))
+                    return
+                }
+                Prefs.setVideoQuality(ctx, q)
+                mainHandler.post {
+                    try {
+                        CamService.instance?.applyQualityChange()
+                    } catch (_: Exception) {
+                    }
+                }
+                respondJson(out, 200, JSONObject().put("ok", true).put("action", a).put("quality", q))
+            }
             else -> respondJson(out, 400, JSONObject().put("ok", false).put("error", "未知操作"))
         }
     }
@@ -343,6 +358,7 @@ class HomeHttpServer(
         j.put("uploadStatus", CamState.uploadStatus)
         j.put("lastError", eng?.lastError ?: "")
         j.put("videoCodec", eng?.videoCodecName ?: "")
+        j.put("quality", Prefs.videoQuality(ctx))
         val ls = eng?.liveStats()
         j.put("liveSeq", ls?.first ?: 0L)
         j.put("liveError", ls?.second ?: "")
