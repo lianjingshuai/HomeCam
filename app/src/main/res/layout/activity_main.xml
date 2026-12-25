@@ -20,15 +20,7 @@
         android:focusable="true"
         android:foreground="?android:attr/selectableItemBackgroundBorderless">
 
-        <!-- 真实背景模糊：抓取悬浮球下方预览区域模糊后铺在这里 -->
-        <ImageView
-            android:id="@+id/imgFloatBg"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@null"
-            android:scaleType="fitXY" />
-
-        <!-- 玻璃质感罩层：半透明奶白渐变 + 高光 + 亮边 -->
+        <!-- 纯半透明玻璃罩层：20%~35% alpha + 细亮边 + 顶部高光，下面的预览画面直接透出 -->
         <View
             android:id="@+id/floatGlassOverlay"
             android:layout_width="match_parent"
@@ -49,6 +41,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="○ 未录制"
                 android:textColor="#FF1F2937"
@@ -61,9 +57,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="累计录制 00:00:00"
-                android:textColor="#E62B3440"
+                android:textColor="#FF2B3440"
                 android:textSize="8sp" />
 
             <TextView
@@ -72,9 +72,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1.5dp"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="本地待传 0 段"
-                android:textColor="#E62B3440"
+                android:textColor="#FF2B3440"
                 android:textSize="8sp" />
 
             <TextView
@@ -83,9 +87,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1.5dp"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="正在上传 0 段"
-                android:textColor="#E62B3440"
+                android:textColor="#FF2B3440"
                 android:textSize="8sp" />
 
             <TextView
@@ -94,9 +102,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1.5dp"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="上传速度 0KB/s"
-                android:textColor="#E62B3440"
+                android:textColor="#FF2B3440"
                 android:textSize="8sp" />
 
             <TextView
@@ -105,9 +117,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1.5dp"
                 android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="3"
                 android:singleLine="true"
                 android:text="上传成功 0 段"
-                android:textColor="#E62B3440"
+                android:textColor="#FF2B3440"
                 android:textSize="8sp" />
         </LinearLayout>
     </FrameLayout>

@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 录制中：浅绿色磨砂玻璃罩层 -->
+    <!-- 录制中：浅绿色纯半透明玻璃罩层 -->
     <item>
         <shape android:shape="oval">
             <gradient
                 android:angle="270"
-                android:centerColor="#7AE2F6EA"
-                android:endColor="#61CCE8D8"
-                android:startColor="#99FFFFFF"
+                android:centerColor="#47E2F7EA"
+                android:endColor="#33CBE8D8"
+                android:startColor="#59FFFFFF"
                 android:type="linear" />
             <stroke
-                android:width="1.5dp"
-                android:color="#C2F2FFF8" />
+                android:width="1dp"
+                android:color="#A6F2FFF8" />
         </shape>
     </item>
     <item
@@ -23,7 +23,7 @@
             <gradient
                 android:endColor="#00FFFFFF"
                 android:gradientRadius="38dp"
-                android:startColor="#66FFFFFF"
+                android:startColor="#40FFFFFF"
                 android:type="radial" />
         </shape>
     </item>
