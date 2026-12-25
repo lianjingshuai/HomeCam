@@ -1964,7 +1964,7 @@ class RecorderEngine(
                 if (w[0] > 0 && h[0] > 0) {
                     try {
                         GLES20.glViewport(0, 0, w[0], h[0])
-                        drawScene(w[0], h[0])
+                        drawScene(w[0], h[0], mirror = facingFront)
                         EGL14.eglSwapBuffers(eglDisplay, prevEglSurface)
                     } catch (e: Exception) {
                         if (frameCount < 5) Log.w(TAG, "draw prev err: ${e.message}")
@@ -2023,7 +2023,7 @@ class RecorderEngine(
         return m
     }
 
-    private fun drawScene(viewW: Int, viewH: Int) {
+    private fun drawScene(viewW: Int, viewH: Int, mirror: Boolean = false) {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -2031,6 +2031,16 @@ class RecorderEngine(
         val texMat = FloatArray(16)
         // 实测 SurfaceTexture 的 transform matrix 已包含让相机画面按手机自然方向(竖屏)转正所需变换，无需再叠加旋转
         System.arraycopy(stMatrix, 0, texMat, 0, 16)
+        if (mirror) {
+            // 前置摄像头预览水平镜像（自拍视角）：采样坐标 u -> 1-u；只影响预览，不影响录像/实时流/水印
+            val flip = FloatArray(16)
+            Matrix.setIdentityM(flip, 0)
+            flip[0] = -1f
+            flip[12] = 1f
+            val tmp = FloatArray(16)
+            Matrix.multiplyMM(tmp, 0, flip, 0, texMat, 0)
+            System.arraycopy(tmp, 0, texMat, 0, 16)
+        }
         val posMat = fitPosMatrix(viewW, viewH, rot)
 
         GLES20.glUseProgram(camProg)
