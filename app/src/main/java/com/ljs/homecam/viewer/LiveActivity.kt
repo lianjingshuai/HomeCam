@@ -63,7 +63,6 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         videoContainer.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             fitVideoSize(r - l, b - t)
         }
-        findViewById<TextView>(R.id.btnLiveBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.btnReconnect).setOnClickListener { connect() }
         val chk = findViewById<CheckBox>(R.id.chkVoiceEnhance)
         chk.isChecked = Prefs.voiceEnhance(this)
