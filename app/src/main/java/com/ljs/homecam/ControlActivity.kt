@@ -610,7 +610,7 @@ class ControlActivity : Activity() {
         }
         segQuality.addView(btnQStd, LinearLayout.LayoutParams(dp(58), dp(28)))
         segQuality.addView(btnQFhd, LinearLayout.LayoutParams(dp(62), dp(28)).apply { marginStart = dp(2) })
-        val btnSwitch = makeButton("切换前置摄像头", R.drawable.bg_btn_light, dark, 11f) { }
+        val btnSwitch = makeButton("切换为前置摄像头", R.drawable.bg_btn_light, dark, 11f) { }
         val rowQuality = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -836,7 +836,7 @@ class ControlActivity : Activity() {
             recEnabled
         )
         val swEnabled = recEnabled && !activeAudio
-        setTextIfChanged(r.btnSwitch, if (camFrontNow(dev, live)) "切换后置摄像头" else "切换前置摄像头")
+        setTextIfChanged(r.btnSwitch, if (camFrontNow(dev, live)) "切换为后置摄像头" else "切换为前置摄像头")
         setAlphaIfChanged(r.btnSwitch, if (swEnabled) 1f else 0.4f)
         // 查看 / 缓存按钮可用状态
         val viewOk = dev.camUrl != null && reachable
@@ -1027,7 +1027,7 @@ class ControlActivity : Activity() {
             if (CamState.audioOnly) {
                 Toast.makeText(this, "本机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             } else {
-                val label = if (selfCameraFront()) "切换后置摄像头" else "切换前置摄像头"
+                val label = if (selfCameraFront()) "切换为后置摄像头" else "切换为前置摄像头"
                 confirmAction("确定对「${dev.name}」执行「$label」吗？") {
                     val svc = CamService.instance
                     if (svc != null) {
@@ -1051,7 +1051,7 @@ class ControlActivity : Activity() {
             Toast.makeText(this, "该手机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             return
         }
-        val label = if (st.cameraFront) "切换后置摄像头" else "切换前置摄像头"
+        val label = if (st.cameraFront) "切换为后置摄像头" else "切换为前置摄像头"
         confirmAction("确定对「${dev.name}」执行「$label」吗？") {
             sendRemoteControl(dev, "switch_camera", label)
         }
