@@ -2031,35 +2031,21 @@ class RecorderEngine(
         val texMat = FloatArray(16)
         // 实测 SurfaceTexture 的 transform matrix 已包含让相机画面按手机自然方向(竖屏)转正所需变换，无需再叠加旋转
         System.arraycopy(stMatrix, 0, texMat, 0, 16)
-        if (facingFront) {
-            // 部分机型（如小米）前置 SurfaceTexture 变换相对后置多 180°，导致录像/预览上下颠倒；统一补正 180°
-            val r180 = FloatArray(16)
-            Matrix.setIdentityM(r180, 0)
-            r180[0] = -1f
-            r180[5] = -1f
-            r180[12] = 1f
-            r180[13] = 1f
-            val tmp = FloatArray(16)
-            Matrix.multiplyMM(tmp, 0, r180, 0, texMat, 0)
-            System.arraycopy(tmp, 0, texMat, 0, 16)
-        }
-        if (mirror) {
-            // 前置摄像头预览水平镜像（自拍视角）：采样坐标 u -> 1-u；只影响预览，不影响录像/实时流/水印
-            val flip = FloatArray(16)
-            Matrix.setIdentityM(flip, 0)
-            flip[0] = -1f
-            flip[12] = 1f
-            val tmp = FloatArray(16)
-            Matrix.multiplyMM(tmp, 0, flip, 0, texMat, 0)
-            System.arraycopy(tmp, 0, texMat, 0, 16)
-        }
         val posMat = fitPosMatrix(viewW, viewH, rot)
+        // 前置摄像头预览水平镜像（自拍视角）：在屏幕坐标上把 X 取反（不是纹理坐标——前置纹理带 90° 旋转，改纹理坐标会变成上下翻转）
+        val camPosMat: FloatArray
+        if (mirror) {
+            camPosMat = posMat.copyOf()
+            Matrix.scaleM(camPosMat, 0, -1f, 1f, 1f)
+        } else {
+            camPosMat = posMat
+        }
 
         GLES20.glUseProgram(camProg)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, camTexId)
         GLES20.glUniform1i(camSamplerLoc, 0)
-        GLES20.glUniformMatrix4fv(camPosMatLoc, 1, false, posMat, 0)
+        GLES20.glUniformMatrix4fv(camPosMatLoc, 1, false, camPosMat, 0)
         GLES20.glUniformMatrix4fv(camTexMatLoc, 1, false, texMat, 0)
         quadPosBuf.position(0)
         GLES20.glVertexAttribPointer(camPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadPosBuf)
