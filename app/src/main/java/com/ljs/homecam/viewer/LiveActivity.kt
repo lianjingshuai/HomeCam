@@ -10,7 +10,6 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -64,7 +63,8 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         videoContainer.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             fitVideoSize(r - l, b - t)
         }
-        findViewById<Button>(R.id.btnReconnect).setOnClickListener { connect() }
+        findViewById<TextView>(R.id.btnLiveBack).setOnClickListener { finish() }
+        findViewById<TextView>(R.id.btnReconnect).setOnClickListener { connect() }
         val chk = findViewById<CheckBox>(R.id.chkVoiceEnhance)
         chk.isChecked = Prefs.voiceEnhance(this)
         chk.setOnCheckedChangeListener { _, checked ->
