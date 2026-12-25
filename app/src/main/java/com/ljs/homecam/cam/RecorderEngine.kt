@@ -2031,6 +2031,18 @@ class RecorderEngine(
         val texMat = FloatArray(16)
         // 实测 SurfaceTexture 的 transform matrix 已包含让相机画面按手机自然方向(竖屏)转正所需变换，无需再叠加旋转
         System.arraycopy(stMatrix, 0, texMat, 0, 16)
+        if (facingFront) {
+            // 部分机型（如小米）前置 SurfaceTexture 变换相对后置多 180°，导致录像/预览上下颠倒；统一补正 180°
+            val r180 = FloatArray(16)
+            Matrix.setIdentityM(r180, 0)
+            r180[0] = -1f
+            r180[5] = -1f
+            r180[12] = 1f
+            r180[13] = 1f
+            val tmp = FloatArray(16)
+            Matrix.multiplyMM(tmp, 0, r180, 0, texMat, 0)
+            System.arraycopy(tmp, 0, texMat, 0, 16)
+        }
         if (mirror) {
             // 前置摄像头预览水平镜像（自拍视角）：采样坐标 u -> 1-u；只影响预览，不影响录像/实时流/水印
             val flip = FloatArray(16)
