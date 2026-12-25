@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- vivo 风格浅色磨砂玻璃球（更透明：约 65% → 45%） -->
+    <!-- vivo 风格磨砂玻璃罩层（下方有真实模糊底图时，罩层只做奶白提亮） -->
     <item>
         <shape android:shape="oval">
             <gradient
                 android:angle="270"
-                android:centerColor="#8CDEEBF8"
-                android:endColor="#73C9DCEC"
-                android:startColor="#A6FFFFFF"
+                android:centerColor="#7AE8F3FC"
+                android:endColor="#61D8E7F5"
+                android:startColor="#99FFFFFF"
                 android:type="linear" />
             <stroke
                 android:width="1.5dp"
-                android:color="#B3FFFFFF" />
+                android:color="#BFF0F8FF" />
         </shape>
     </item>
     <!-- 顶部柔和高光 -->
@@ -24,7 +24,7 @@
             <gradient
                 android:endColor="#00FFFFFF"
                 android:gradientRadius="38dp"
-                android:startColor="#73FFFFFF"
+                android:startColor="#66FFFFFF"
                 android:type="radial" />
         </shape>
     </item>

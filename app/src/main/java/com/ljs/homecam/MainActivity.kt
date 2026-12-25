@@ -5,19 +5,26 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import com.ljs.homecam.cam.RecorderEngine
 import com.ljs.homecam.net.HomeHttpServer
 import java.io.File
@@ -25,6 +32,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var preview: SurfaceView
@@ -36,6 +44,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var txtUploading: TextView
     private lateinit var txtRate: TextView
     private lateinit var txtUploaded: TextView
+    private lateinit var imgFloatBg: ImageView
+    private lateinit var floatGlassOverlay: View
+    private var captureBmp: Bitmap? = null
+    private var blurRunning = false
+    private var blurBusy = false
+    private var blurGen = 0
+    private val blurHandler = Handler(Looper.getMainLooper())
     private var lastFloatState = -1
     private val ui = Handler(Looper.getMainLooper())
     private var attachedEngine: RecorderEngine? = null
@@ -60,6 +75,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         txtUploading = findViewById(R.id.txtUploading)
         txtRate = findViewById(R.id.txtRate)
         txtUploaded = findViewById(R.id.txtUploaded)
+        imgFloatBg = findViewById(R.id.imgFloatBg)
+        floatGlassOverlay = findViewById(R.id.floatGlassOverlay)
         preview.holder.addCallback(this)
         setupFloatBar()
         handleIntentConfig(intent)
@@ -290,11 +307,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onPermsReady()
         }
         ensureStandbyService()
+        // 主界面可见时才开始真背景模糊（后台/锁屏不跑）
+        blurRunning = true
+        blurHandler.removeCallbacks(blurTick)
+        blurHandler.postDelayed(blurTick, 120)
     }
 
     override fun onPause() {
         super.onPause()
         ui.removeCallbacks(tick)
+        // 切后台/锁屏立即停止模糊，不耗电
+        blurRunning = false
+        blurHandler.removeCallbacks(blurTick)
+        blurGen++
+        imgFloatBg.setImageDrawable(null)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -416,13 +442,141 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         setFloatText(txtUploading, "正在上传 ${CamState.uploadingCount} 段")
         setFloatText(txtRate, "上传速度 ${fmtRate(CamState.uploadBps)}")
         setFloatText(txtUploaded, "上传成功 ${Prefs.statUploadedVideo(this) + Prefs.statUploadedAudio(this)} 段")
-        // 玻璃球底色：未录制烟色玻璃，录制中绿色玻璃
+        // 玻璃罩层底色：未录制烟色玻璃，录制中绿色玻璃
         val state = if (active) 1 else 0
-        if (state != lastFloatState || floatBar.tag != state) {
+        if (state != lastFloatState || floatGlassOverlay.tag != state) {
             lastFloatState = state
-            floatBar.tag = state
-            floatBar.setBackgroundResource(if (active) R.drawable.bg_float_glass_rec else R.drawable.bg_float_glass)
+            floatGlassOverlay.tag = state
+            floatGlassOverlay.setBackgroundResource(if (active) R.drawable.bg_float_glass_rec else R.drawable.bg_float_glass)
             floatBar.contentDescription = if (active) "记录仪：录制中，点击打开控制页面" else "记录仪：未录制，点击打开控制页面"
+        }
+    }
+
+    // ---------- 悬浮球真背景模糊（仅主界面可见且有预览画面时运行） ----------
+
+    private val blurTick = object : Runnable {
+        override fun run() {
+            if (!blurRunning) return
+            requestBlurFrame()
+            blurHandler.postDelayed(this, 150)
+        }
+    }
+
+    private fun clearFloatBlur() {
+        if (imgFloatBg.drawable != null) imgFloatBg.setImageDrawable(null)
+    }
+
+    private fun requestBlurFrame() {
+        if (blurBusy) return
+        // 没有预览画面（未录制/仅音频/预览未附着）时清掉模糊底图，只显示半透明玻璃罩层
+        if (attachedEngine == null) {
+            clearFloatBlur()
+            return
+        }
+        val sv = preview
+        if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return
+        val size = floatBar.width
+        if (size <= 0) return
+        val left = floatBar.x.roundToInt().coerceIn(0, (sv.width - size).coerceAtLeast(0))
+        val top = floatBar.y.roundToInt().coerceIn(0, (sv.height - size).coerceAtLeast(0))
+        val existing = captureBmp
+        val bmp: Bitmap = if (existing != null && existing.width == size && existing.height == size) {
+            existing
+        } else {
+            val nb = try {
+                Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            } catch (_: Exception) {
+                return
+            }
+            captureBmp = nb
+            nb
+        }
+        val gen = blurGen
+        blurBusy = true
+        try {
+            PixelCopy.request(sv, Rect(left, top, left + size, top + size), bmp, { result ->
+                blurBusy = false
+                if (!blurRunning || result != PixelCopy.SUCCESS || gen != blurGen) return@request
+                val small = blurFromCapture(bmp) ?: return@request
+                val d = RoundedBitmapDrawableFactory.create(resources, small)
+                d.isCircular = true
+                imgFloatBg.setImageDrawable(d)
+            }, blurHandler)
+        } catch (_: Exception) {
+            // 个别机型不支持 PixelCopy：退回半透明玻璃罩层效果
+            blurBusy = false
+        }
+    }
+
+    /** 把抓到的悬浮球区域缩到 64×64 并做两遍盒式模糊 */
+    private fun blurFromCapture(src: Bitmap): Bitmap? {
+        return try {
+            val n = 64
+            val small = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(small)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(src, Rect(0, 0, src.width, src.height), Rect(0, 0, n, n), paint)
+            val pix = IntArray(n * n)
+            small.getPixels(pix, 0, n, 0, 0, n, n)
+            boxBlur(pix, n, n, 6, 2)
+            small.setPixels(pix, 0, n, 0, 0, n, n)
+            small
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun boxBlur(pix: IntArray, w: Int, h: Int, radius: Int, passes: Int) {
+        val tmp = IntArray(pix.size)
+        val count = radius * 2 + 1
+        repeat(passes) {
+            // 横向
+            for (y in 0 until h) {
+                val base = y * w
+                var a = 0
+                var r = 0
+                var g = 0
+                var b = 0
+                for (i in -radius..radius) {
+                    val p = pix[base + i.coerceIn(0, w - 1)]
+                    a += (p ushr 24) and 0xFF
+                    r += (p ushr 16) and 0xFF
+                    g += (p ushr 8) and 0xFF
+                    b += p and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[base + x] = ((a / count) shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+                    val po = pix[base + (x - radius).coerceIn(0, w - 1)]
+                    val pin = pix[base + (x + radius + 1).coerceIn(0, w - 1)]
+                    a += ((pin ushr 24) and 0xFF) - ((po ushr 24) and 0xFF)
+                    r += ((pin ushr 16) and 0xFF) - ((po ushr 16) and 0xFF)
+                    g += ((pin ushr 8) and 0xFF) - ((po ushr 8) and 0xFF)
+                    b += (pin and 0xFF) - (po and 0xFF)
+                }
+            }
+            // 纵向：tmp -> pix
+            for (x in 0 until w) {
+                var a = 0
+                var r = 0
+                var g = 0
+                var b = 0
+                for (i in -radius..radius) {
+                    val p = tmp[i.coerceIn(0, h - 1) * w + x]
+                    a += (p ushr 24) and 0xFF
+                    r += (p ushr 16) and 0xFF
+                    g += (p ushr 8) and 0xFF
+                    b += p and 0xFF
+                }
+                for (y in 0 until h) {
+                    pix[y * w + x] = ((a / count) shl 24) or ((r / count) shl 16) or ((g / count) shl 8) or (b / count)
+                    val po = tmp[(y - radius).coerceIn(0, h - 1) * w + x]
+                    val pin = tmp[(y + radius + 1).coerceIn(0, h - 1) * w + x]
+                    a += ((pin ushr 24) and 0xFF) - ((po ushr 24) and 0xFF)
+                    r += ((pin ushr 16) and 0xFF) - ((po ushr 16) and 0xFF)
+                    g += ((pin ushr 8) and 0xFF) - ((po ushr 8) and 0xFF)
+                    b += (pin and 0xFF) - (po and 0xFF)
+                }
+            }
         }
     }
 

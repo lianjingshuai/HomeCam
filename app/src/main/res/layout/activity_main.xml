@@ -10,85 +10,105 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/floatBar"
         android:layout_width="112dp"
         android:layout_height="112dp"
-        android:background="@drawable/bg_float_glass"
         android:clickable="true"
         android:contentDescription="记录仪：未录制，点击打开控制页面"
         android:elevation="8dp"
         android:focusable="true"
-        android:foreground="?android:attr/selectableItemBackgroundBorderless"
-        android:gravity="center_horizontal|center_vertical"
-        android:orientation="vertical"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:foreground="?android:attr/selectableItemBackgroundBorderless">
 
-        <TextView
-            android:id="@+id/txtStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="○ 未录制"
-            android:textColor="#FF1F2937"
-            android:textSize="9.5sp"
-            android:textStyle="bold" />
+        <!-- 真实背景模糊：抓取悬浮球下方预览区域模糊后铺在这里 -->
+        <ImageView
+            android:id="@+id/imgFloatBg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY" />
 
-        <TextView
-            android:id="@+id/txtTotal"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="累计录制 00:00:00"
-            android:textColor="#E62B3440"
-            android:textSize="8sp" />
+        <!-- 玻璃质感罩层：半透明奶白渐变 + 高光 + 亮边 -->
+        <View
+            android:id="@+id/floatGlassOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_float_glass" />
 
-        <TextView
-            android:id="@+id/txtLocal"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1.5dp"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="本地待传 0 段"
-            android:textColor="#E62B3440"
-            android:textSize="8sp" />
+        <LinearLayout
+            android:id="@+id/floatContent"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_horizontal|center_vertical"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
 
-        <TextView
-            android:id="@+id/txtUploading"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1.5dp"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="正在上传 0 段"
-            android:textColor="#E62B3440"
-            android:textSize="8sp" />
+            <TextView
+                android:id="@+id/txtStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="○ 未录制"
+                android:textColor="#FF1F2937"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/txtRate"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1.5dp"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="上传速度 0KB/s"
-            android:textColor="#E62B3440"
-            android:textSize="8sp" />
+            <TextView
+                android:id="@+id/txtTotal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="累计录制 00:00:00"
+                android:textColor="#E62B3440"
+                android:textSize="8sp" />
 
-        <TextView
-            android:id="@+id/txtUploaded"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1.5dp"
-            android:includeFontPadding="false"
-            android:singleLine="true"
-            android:text="上传成功 0 段"
-            android:textColor="#E62B3440"
-            android:textSize="8sp" />
-    </LinearLayout>
+            <TextView
+                android:id="@+id/txtLocal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1.5dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="本地待传 0 段"
+                android:textColor="#E62B3440"
+                android:textSize="8sp" />
+
+            <TextView
+                android:id="@+id/txtUploading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1.5dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="正在上传 0 段"
+                android:textColor="#E62B3440"
+                android:textSize="8sp" />
+
+            <TextView
+                android:id="@+id/txtRate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1.5dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="上传速度 0KB/s"
+                android:textColor="#E62B3440"
+                android:textSize="8sp" />
+
+            <TextView
+                android:id="@+id/txtUploaded"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1.5dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:text="上传成功 0 段"
+                android:textColor="#E62B3440"
+                android:textSize="8sp" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>
