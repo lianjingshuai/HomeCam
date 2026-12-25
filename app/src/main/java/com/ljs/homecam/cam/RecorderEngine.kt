@@ -99,7 +99,7 @@ class RecorderEngine(
     @Volatile var recording = false; private set
     @Volatile var sessionStartMs = 0L; private set
     @Volatile var segmentStartMs = 0L; private set
-    @Volatile var facingFront = false; private set
+    @Volatile var facingFront = Prefs.cameraFront(ctx); private set
     @Volatile var lastError = ""; private set
     @Volatile var videoCodecName = ""; private set
     @Volatile var camStreamW = 1920; private set
@@ -527,6 +527,7 @@ class RecorderEngine(
         camHandler.post {
             closeCamera()
             facingFront = !facingFront
+            Prefs.setCameraFront(ctx, facingFront)
             lastError = ""
             notifyState()
             openCamera()
@@ -613,6 +614,7 @@ class RecorderEngine(
                     return
                 }
                 facingFront = false
+                Prefs.setCameraFront(ctx, false)
             }
             val ch = cm.getCameraCharacteristics(id)
             frameRotDeg = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90

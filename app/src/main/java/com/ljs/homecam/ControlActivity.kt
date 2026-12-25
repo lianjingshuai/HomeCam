@@ -283,7 +283,7 @@ class ControlActivity : Activity() {
             uploadBps = CamState.uploadBps,
             uploadedVideo = Prefs.statUploadedVideo(this),
             uploadedAudio = Prefs.statUploadedAudio(this),
-            cameraFront = CamState.cameraLabel.startsWith("前"),
+            cameraFront = selfCameraFront(),
             batteryPct = bat.pct,
             charging = bat.charging,
             chargingFull = bat.full,
@@ -470,10 +470,10 @@ class ControlActivity : Activity() {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_page_card)
+            setBackgroundResource(if (dev.isSelf) R.drawable.bg_page_card_self else R.drawable.bg_page_card)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        // 第一行：名称 + 本机标记 + 连接状态（在线时带更新时间）
+        // 第一行：名称 + 本机徽标 + 连接状态（在线时带更新时间）
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -488,10 +488,15 @@ class ControlActivity : Activity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (dev.isSelf) {
             head.addView(TextView(this).apply {
-                text = " 本机"
+                text = "本机"
                 textSize = 10.5f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#0FA958"))
+                setTypeface(Typeface.DEFAULT_BOLD)
+                setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.bg_badge_self)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                includeFontPadding = false
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6)
             })
         }
         val tvStatus = TextView(this).apply {
@@ -592,7 +597,7 @@ class ControlActivity : Activity() {
         }
         val dividerColor = Color.parseColor("#E6E9EE")
 
-        // 录制画质（紧凑分段开关靠右）：本机直接改，其他手机通过 /control 远程切换
+        // 录制画质（左侧分段开关）+ 切换摄像头（右半部分按钮）：本机直接改，其他手机通过 /control 远程切换
         val btnQStd = makeFlatButton("标准", 11f)
         val btnQFhd = makeFlatButton("全高清", 11f)
         btnQStd.setTextColor(Color.parseColor("#3C4043"))
@@ -605,6 +610,7 @@ class ControlActivity : Activity() {
         }
         segQuality.addView(btnQStd, LinearLayout.LayoutParams(dp(58), dp(28)))
         segQuality.addView(btnQFhd, LinearLayout.LayoutParams(dp(62), dp(28)).apply { marginStart = dp(2) })
+        val btnSwitch = makeButton("切换前置摄像头", R.drawable.bg_btn_light, dark, 11f) { }
         val rowQuality = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -615,8 +621,14 @@ class ControlActivity : Activity() {
             setTextColor(gray)
             setSingleLine(true)
         })
-        rowQuality.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        rowQuality.addView(segQuality, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)))
+        rowQuality.addView(
+            segQuality,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)).apply { marginStart = dp(4) }
+        )
+        rowQuality.addView(
+            btnSwitch,
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginStart = dp(8) }
+        )
         card.addView(
             rowQuality,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -624,15 +636,13 @@ class ControlActivity : Activity() {
             }
         )
 
-        // 录制控制（一行三个：视频录制 + 配套的切换摄像头 + 音频录制；主操作实心色，次要操作浅灰）
+        // 录制控制（一行两个主按钮：视频录制 + 音频录制）
         val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
-        val btnSwitch = makeButton("切换摄像头", R.drawable.bg_btn_gray, Color.parseColor("#3C4043"), 11.5f) { }
         val btnAudio = makeButton("开始音频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnAudio.setTypeface(Typeface.DEFAULT_BOLD)
         val rowRec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rowRec.addView(btnVideo, LinearLayout.LayoutParams(0, dp(36), 1f))
-        rowRec.addView(btnSwitch, LinearLayout.LayoutParams(0, dp(36), 0.82f).apply { marginStart = dp(6) })
         rowRec.addView(btnAudio, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) })
         card.addView(
             rowRec,
@@ -826,6 +836,7 @@ class ControlActivity : Activity() {
             recEnabled
         )
         val swEnabled = recEnabled && !activeAudio
+        setTextIfChanged(r.btnSwitch, if (camFrontNow(dev, live)) "切换后置摄像头" else "切换前置摄像头")
         setAlphaIfChanged(r.btnSwitch, if (swEnabled) 1f else 0.4f)
         // 查看 / 缓存按钮可用状态
         val viewOk = dev.camUrl != null && reachable
@@ -859,6 +870,13 @@ class ControlActivity : Activity() {
     }
 
     // ---------- 卡片按钮动作 ----------
+
+    /** 本机当前摄像头（有录制引擎时看引擎实际朝向，否则看上次记住的选择） */
+    private fun selfCameraFront(): Boolean =
+        CamService.instance?.engine?.facingFront ?: Prefs.cameraFront(this)
+
+    private fun camFrontNow(dev: Devices.Dev, live: PhoneStatus?): Boolean =
+        if (dev.isSelf) selfCameraFront() else (live?.cameraFront ?: false)
 
     private fun reachableStatus(dev: Devices.Dev): PhoneStatus? {
         val st = statusMap[dev.folder]
@@ -1009,8 +1027,21 @@ class ControlActivity : Activity() {
             if (CamState.audioOnly) {
                 Toast.makeText(this, "本机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             } else {
-                confirmAction("确定对「${dev.name}」执行「切换前后摄像头」吗？") {
-                    CamService.instance?.switchCamera()
+                val label = if (selfCameraFront()) "切换后置摄像头" else "切换前置摄像头"
+                confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+                    val svc = CamService.instance
+                    if (svc != null) {
+                        svc.switchCamera()
+                    } else {
+                        val front = !Prefs.cameraFront(this)
+                        Prefs.setCameraFront(this, front)
+                        CamState.cameraLabel = if (front) "前置摄像头" else "后置摄像头"
+                    }
+                    val selfDev = devices.firstOrNull { it.isSelf }
+                    if (selfDev != null) {
+                        statusMap[selfDev.folder] = buildSelfStatus()
+                        updateCard(selfDev)
+                    }
                 }
             }
             return
@@ -1020,8 +1051,9 @@ class ControlActivity : Activity() {
             Toast.makeText(this, "该手机仅音频录制中，无法切换摄像头", Toast.LENGTH_SHORT).show()
             return
         }
-        confirmAction("确定对「${dev.name}」执行「切换前后摄像头」吗？") {
-            sendRemoteControl(dev, "switch_camera", "切换前后摄像头")
+        val label = if (st.cameraFront) "切换后置摄像头" else "切换前置摄像头"
+        confirmAction("确定对「${dev.name}」执行「$label」吗？") {
+            sendRemoteControl(dev, "switch_camera", label)
         }
     }
 

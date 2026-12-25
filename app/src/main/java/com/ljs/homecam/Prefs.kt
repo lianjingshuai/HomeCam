@@ -105,6 +105,10 @@ object Prefs {
 
     fun videoQualityLabel(q: String): String = if (q == QUALITY_FHD) "全高清" else "标准"
 
+    /** 上次使用的摄像头：true=前置，false=后置（下次启动/自动续录沿用） */
+    fun cameraFront(c: Context): Boolean = sp(c).getBoolean("camera_front", false)
+    fun setCameraFront(c: Context, front: Boolean) = sp(c).edit().putBoolean("camera_front", front).apply()
+
     /** 查看端播放实时/历史音频时是否开启人声增强（自动放大 + 降噪），只影响播放不改存档 */
     fun voiceEnhance(c: Context): Boolean = sp(c).getBoolean("voice_enhance", true)
     fun setVoiceEnhance(c: Context, on: Boolean) = sp(c).edit().putBoolean("voice_enhance", on).apply()

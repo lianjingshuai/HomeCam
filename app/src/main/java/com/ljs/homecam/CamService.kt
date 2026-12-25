@@ -269,7 +269,7 @@ class CamService : Service() {
         CamState.recording = false
         CamState.audioOnly = false
         CamState.sessionStartMs = 0L
-        CamState.cameraLabel = "后置摄像头"
+        CamState.cameraLabel = if (Prefs.cameraFront(applicationContext)) "前置摄像头" else "后置摄像头"
         CamState.lastError = ""
         if (eng != null) {
             Thread({
@@ -311,7 +311,7 @@ class CamService : Service() {
         CamState.recording = false
         CamState.audioOnly = audioMode
         CamState.sessionStartMs = 0L
-        CamState.cameraLabel = if (audioMode) "仅音频" else "后置摄像头"
+        CamState.cameraLabel = if (audioMode) "仅音频" else if (Prefs.cameraFront(applicationContext)) "前置摄像头" else "后置摄像头"
         CamState.lastError = ""
         Prefs.setRecordMode(applicationContext, if (audioMode) "audio" else "video")
         updateNotification("切换录制模式中…", "正在保存当前片段并切换到" + (if (audioMode) "仅音频录制" else "视频录制"))
@@ -392,7 +392,14 @@ class CamService : Service() {
     }
 
     fun switchCamera() {
-        engine?.switchCamera()
+        val e = engine
+        if (e != null) {
+            e.switchCamera()
+        } else {
+            val front = !Prefs.cameraFront(applicationContext)
+            Prefs.setCameraFront(applicationContext, front)
+            CamState.cameraLabel = if (front) "前置摄像头" else "后置摄像头"
+        }
         syncEngineState()
     }
 
@@ -520,7 +527,7 @@ class CamService : Service() {
         audioOnlyMode = false
         CamState.sessionStartMs = 0L
         CamState.uploadingCount = 0
-        CamState.cameraLabel = "后置摄像头"
+        CamState.cameraLabel = if (Prefs.cameraFront(applicationContext)) "前置摄像头" else "后置摄像头"
         CamState.lastError = ""
         if (instance === this) instance = null
         super.onDestroy()
