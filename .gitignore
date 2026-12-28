@@ -22,7 +22,7 @@ pc/dist/
 dist/*.apk
 dist/*.exe
 dist/*.zip
-dist/*-qr.png
+dist/*-qr*.png
 
 # 本地数据 / 日志
 *.log

@@ -169,10 +169,7 @@ class CamService : Service() {
         if (fgStarted && fgType == types) return
         fgType = types
         fgStarted = true
-        val pi = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = mainPendingIntent()
         val title = when {
             uploadOnlyMode -> "记录仪待机中"
             audioOnlyMode -> "记录仪运行中（仅音频）"
@@ -204,12 +201,20 @@ class CamService : Service() {
         }
     }
 
+    private fun mainPendingIntent(): PendingIntent {
+        // 和桌面图标一致：只把已有任务栈拉到前台，保留当前页面；没有任务时才打开首页
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, MainActivity::class.java)
+        val i = Intent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            this, 0, i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun updateNotification(title: String, text: String) {
         try {
-            val pi = PendingIntent.getActivity(
-                this, 0, Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pi = mainPendingIntent()
             val noti = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentTitle(title)
