@@ -50,8 +50,8 @@ import java.util.Locale
 class ControlActivity : Activity() {
     companion object {
         private const val REMOTE_POLL_INTERVAL_MS = 1500L
-        private const val REMOTE_CONNECT_TIMEOUT = 2500
-        private const val REMOTE_READ_TIMEOUT = 2500
+        private const val REMOTE_CONNECT_TIMEOUT = 4000
+        private const val REMOTE_READ_TIMEOUT = 4000
         private val STAT_LABELS = listOf(
             "本次已录制", "累计已录制", "已录视频", "已录音频",
             "本地待上传", "正在上传中", "上传速度", "上传成功"

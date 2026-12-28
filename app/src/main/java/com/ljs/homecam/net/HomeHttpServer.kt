@@ -7,6 +7,7 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import com.ljs.homecam.CamService
 import com.ljs.homecam.CamState
 import com.ljs.homecam.KeepAliveJobService
@@ -70,6 +71,7 @@ class HomeHttpServer(
                     ss.bind(InetSocketAddress(ip, port))
                     serverSocket = ss
                     ss.soTimeout = 5000
+                    Log.i(TAG, "listening on $ip:$port")
                     while (running) {
                         val sock = try {
                             ss.accept()
@@ -77,9 +79,12 @@ class HomeHttpServer(
                             // 定期检查 Tailscale IP 是否还在（VPN 重启/切换），不在了就重绑
                             if (findTailscaleIp() != ip) break
                             continue
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
                             if (!running) break
-                            continue
+                            // Tailscale 断开/重连时旧套接字会失效：必须跳出内层循环，关闭后重新按最新 IP 绑定，
+                            // 否则会一直对着失效的 ServerSocket 空转，8080 永远不可达
+                            Log.w(TAG, "accept failed, rebind: ${e.message}")
+                            break
                         }
                         pool.execute {
                             try {
@@ -655,6 +660,8 @@ class HomeHttpServer(
     }
 
     companion object {
+        private const val TAG = "HomeCamHttp"
+
         fun fmtDuration(sec: Long): String {
             val h = sec / 3600
             val m = (sec % 3600) / 60
