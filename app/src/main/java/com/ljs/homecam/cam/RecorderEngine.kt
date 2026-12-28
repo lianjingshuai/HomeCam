@@ -77,11 +77,16 @@ class RecorderEngine(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val WM_W = 344
         private const val WM_H = 50
-        // 标准（默认，保持原清晰度）：600kbps / 关键帧 4 秒
-        private const val STD_HEVC_BITRATE = 600_000
-        private const val STD_AVC_BITRATE = 600_000
-        private const val STD_IFRAME_SEC = 4
-        // 全高清：1080x1920@30 提高码率并缩短关键帧间隔（实时起播/丢包恢复更快，约 19–30MB/分钟）
+        // 省流量（原标准）：600kbps / 关键帧 4 秒
+        private const val SAVER_HEVC_BITRATE = 600_000
+        private const val SAVER_AVC_BITRATE = 600_000
+        private const val SAVER_IFRAME_SEC = 4
+        // 标准（默认，中间档）：HEVC 1.5Mbps / AVC 2.5Mbps，关键帧 2 秒
+        // 码率足够覆盖运动画面、减少拖影，文件比全高清小约 35%–40%
+        private const val STD_HEVC_BITRATE = 1_500_000
+        private const val STD_AVC_BITRATE = 2_500_000
+        private const val STD_IFRAME_SEC = 2
+        // 全高清：1080x1920@30 高码率 + 关键帧 2 秒（约 19–30MB/分钟）
         private const val FHD_HEVC_BITRATE = 2_500_000
         private const val FHD_AVC_BITRATE = 4_000_000
         private const val FHD_IFRAME_SEC = 2
@@ -1044,14 +1049,27 @@ class RecorderEngine(
     /**
      * 视频编码器：优先 H.265/HEVC（同画质约省一半体积），设备不支持 HEVC 或启动失败就回退 H.264。
      * 画质取 Prefs.videoQuality：
-     *  - 标准（默认）：HEVC/AVC 600kbps，关键帧 4 秒（保持原观感）
+     *  - 省流量（原标准）：HEVC/AVC 600kbps，关键帧 4 秒（保持原观感）
+     *  - 标准（默认）：HEVC 1.5Mbps / AVC 2.5Mbps，关键帧 2 秒（运动画面少拖影、文件适中）
      *  - 全高清：HEVC 2.5Mbps / AVC 4Mbps，关键帧 2 秒（缓存文件与实时画面同步变清晰）
      */
     private fun createVideoCodec(): Pair<MediaCodec, Surface>? {
-        val fhd = Prefs.videoQuality(ctx) == Prefs.QUALITY_FHD
-        val hevcBitrate = if (fhd) FHD_HEVC_BITRATE else STD_HEVC_BITRATE
-        val avcBitrate = if (fhd) FHD_AVC_BITRATE else STD_AVC_BITRATE
-        val iFrameSec = if (fhd) FHD_IFRAME_SEC else STD_IFRAME_SEC
+        val quality = Prefs.videoQuality(ctx)
+        val hevcBitrate = when (quality) {
+            Prefs.QUALITY_SAVER -> SAVER_HEVC_BITRATE
+            Prefs.QUALITY_FHD -> FHD_HEVC_BITRATE
+            else -> STD_HEVC_BITRATE
+        }
+        val avcBitrate = when (quality) {
+            Prefs.QUALITY_SAVER -> SAVER_AVC_BITRATE
+            Prefs.QUALITY_FHD -> FHD_AVC_BITRATE
+            else -> STD_AVC_BITRATE
+        }
+        val iFrameSec = when (quality) {
+            Prefs.QUALITY_SAVER -> SAVER_IFRAME_SEC
+            Prefs.QUALITY_FHD -> FHD_IFRAME_SEC
+            else -> STD_IFRAME_SEC
+        }
         val candidates = ArrayList<Triple<String, Int, String>>()
         if (!hevcBroken) {
             candidates.add(Triple(MediaFormat.MIMETYPE_VIDEO_HEVC, hevcBitrate, "HEVC"))
@@ -1082,7 +1100,7 @@ class RecorderEngine(
                 c.setCallback(videoCallback, encHandler)
                 c.start()
                 videoCodecName = name
-                Log.i(TAG, "video encoder: $name bitrate=$bitrate iframe=${iFrameSec}s quality=${if (fhd) "fhd" else "standard"}")
+                Log.i(TAG, "video encoder: $name bitrate=$bitrate iframe=${iFrameSec}s quality=$quality")
                 return Pair(c, surf)
             } catch (e: Exception) {
                 Log.w(TAG, "video encoder $name unavailable: ${e.message}")

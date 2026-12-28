@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
  * 录制端内置 HTTP 服务（Tailscale 内网访问）：
  *  GET /ping          存活探测
  *  GET /status        录制状态 JSON（含电量、录制/上传统计等，多手机页面按此显示每台手机的数据）
- *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=standard|fhd]  远程控制录制/画质（Tailscale 内网内受信任查看端）
+ *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]  远程控制录制/画质（Tailscale 内网内受信任查看端）
  *  GET /files         本机缓存列表 JSON（?type=audio 列纯音频 m4a，默认视频 mp4）
  *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio 取纯音频）
  *  GET /live.mjpg     实时画面（MJPEG，旧版查看端兼容保留）
@@ -230,7 +230,7 @@ class HomeHttpServer(
 
     /**
      * 远程控制（其他手机在控制页面点击本机卡片上的录制按钮时调用）：
-     *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=standard|fhd]
+     *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]
      *  返回 {"ok":true,"action":"..."} 或 {"ok":false,"error":"..."}
      */
     private fun handleControl(out: OutputStream, action: String?, quality: String? = null) {
@@ -299,7 +299,7 @@ class HomeHttpServer(
             }
             "set_quality" -> {
                 val q = (quality ?: "").trim()
-                if (q != Prefs.QUALITY_STANDARD && q != Prefs.QUALITY_FHD) {
+                if (!Prefs.isVideoQuality(q)) {
                     respondJson(out, 400, JSONObject().put("ok", false).put("error", "画质参数错误"))
                     return
                 }

@@ -90,20 +90,44 @@ object Prefs {
     fun recordMode(c: Context): String = sp(c).getString("record_mode", "video") ?: "video"
     fun setRecordMode(c: Context, mode: String) = sp(c).edit().putString("record_mode", mode).apply()
 
-    /** 录制画质："standard"（默认，当前 600kbps / 关键帧 4 秒）或 "fhd"（全高清，更高码率 / 关键帧 2 秒） */
+    /**
+     * 录制画质（三档）：
+     *  - "saver" 省流量（原标准）：600kbps / 关键帧 4 秒
+     *  - "standard" 标准（默认，中间档）：HEVC 1.5Mbps 或 AVC 2.5Mbps / 关键帧 2 秒
+     *  - "fhd" 全高清：HEVC 2.5Mbps 或 AVC 4Mbps / 关键帧 2 秒
+     */
+    const val QUALITY_SAVER = "saver"
     const val QUALITY_STANDARD = "standard"
     const val QUALITY_FHD = "fhd"
 
+    fun normalizeVideoQuality(q: String?): String =
+        if (q == QUALITY_SAVER || q == QUALITY_FHD) q else QUALITY_STANDARD
+
+    fun isVideoQuality(q: String?): Boolean =
+        q == QUALITY_SAVER || q == QUALITY_STANDARD || q == QUALITY_FHD
+
     fun videoQuality(c: Context): String {
-        val q = sp(c).getString("video_quality", QUALITY_STANDARD) ?: QUALITY_STANDARD
-        return if (q == QUALITY_FHD) QUALITY_FHD else QUALITY_STANDARD
+        val p = sp(c)
+        // 升级到三档画质后首次运行：统一重置为新的「标准」默认档，之后用户手动选择会被记住
+        if (!p.getBoolean("video_quality_v2", false)) {
+            p.edit().putString("video_quality", QUALITY_STANDARD).putBoolean("video_quality_v2", true).apply()
+            return QUALITY_STANDARD
+        }
+        return normalizeVideoQuality(p.getString("video_quality", QUALITY_STANDARD))
     }
 
     fun setVideoQuality(c: Context, q: String) {
-        sp(c).edit().putString("video_quality", if (q == QUALITY_FHD) QUALITY_FHD else QUALITY_STANDARD).apply()
+        sp(c).edit()
+            .putString("video_quality", normalizeVideoQuality(q))
+            .putBoolean("video_quality_v2", true)
+            .apply()
     }
 
-    fun videoQualityLabel(q: String): String = if (q == QUALITY_FHD) "全高清" else "标准"
+    fun videoQualityLabel(q: String): String = when (q) {
+        QUALITY_SAVER -> "省流量"
+        QUALITY_FHD -> "全高清"
+        else -> "标准"
+    }
 
     /** 上次使用的摄像头：true=前置，false=后置（下次启动/自动续录沿用） */
     fun cameraFront(c: Context): Boolean = sp(c).getBoolean("camera_front", false)

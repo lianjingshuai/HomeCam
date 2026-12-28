@@ -100,6 +100,7 @@ class ControlActivity : Activity() {
         val btnLiveAudio: TextView,
         val btnLocal: TextView,
         val btnCloud: TextView,
+        val btnQSaver: TextView,
         val btnQStd: TextView,
         val btnQFhd: TextView
     )
@@ -376,9 +377,7 @@ class ControlActivity : Activity() {
                 chargeW = j.optDouble("chargeW", -1.0).let { if (it.isNaN()) -1.0 else it },
                 lastError = j.optString("lastError", ""),
                 uploadStatus = j.optString("uploadStatus", ""),
-                quality = j.optString("quality", Prefs.QUALITY_STANDARD).let {
-                    if (it == Prefs.QUALITY_FHD) Prefs.QUALITY_FHD else Prefs.QUALITY_STANDARD
-                },
+                quality = Prefs.normalizeVideoQuality(j.optString("quality", Prefs.QUALITY_STANDARD)),
                 fetchedAt = System.currentTimeMillis()
             )
         } catch (_: Exception) {
@@ -597,9 +596,11 @@ class ControlActivity : Activity() {
         }
         val dividerColor = Color.parseColor("#E6E9EE")
 
-        // 录制画质（左侧分段开关）+ 切换摄像头（右半部分按钮）：本机直接改，其他手机通过 /control 远程切换
-        val btnQStd = makeFlatButton("标准", 11f)
-        val btnQFhd = makeFlatButton("全高清", 11f)
+        // 录制画质（三档分段开关）+ 切换摄像头（右半部分按钮）：本机直接改，其他手机通过 /control 远程切换
+        val btnQSaver = makeFlatButton("省流量", 10.5f)
+        val btnQStd = makeFlatButton("标准", 10.5f)
+        val btnQFhd = makeFlatButton("全高清", 10.5f)
+        btnQSaver.setTextColor(Color.parseColor("#3C4043"))
         btnQStd.setTextColor(Color.parseColor("#3C4043"))
         btnQFhd.setTextColor(Color.parseColor("#3C4043"))
         val segQuality = LinearLayout(this).apply {
@@ -608,15 +609,16 @@ class ControlActivity : Activity() {
             setBackgroundResource(R.drawable.bg_seg_container)
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
-        segQuality.addView(btnQStd, LinearLayout.LayoutParams(dp(58), dp(28)))
-        segQuality.addView(btnQFhd, LinearLayout.LayoutParams(dp(62), dp(28)).apply { marginStart = dp(2) })
-        val btnSwitch = makeButton("切换为前置摄像头", R.drawable.bg_btn_light, dark, 11f) { }
+        segQuality.addView(btnQSaver, LinearLayout.LayoutParams(dp(54), dp(28)))
+        segQuality.addView(btnQStd, LinearLayout.LayoutParams(dp(44), dp(28)).apply { marginStart = dp(2) })
+        segQuality.addView(btnQFhd, LinearLayout.LayoutParams(dp(56), dp(28)).apply { marginStart = dp(2) })
+        val btnSwitch = makeButton("切换为前置摄像头", R.drawable.bg_btn_light, dark, 10.5f) { }
         val rowQuality = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
         rowQuality.addView(TextView(this).apply {
-            text = "录制画质"
+            text = "画质"
             textSize = 10.5f
             setTextColor(gray)
             setSingleLine(true)
@@ -694,13 +696,14 @@ class ControlActivity : Activity() {
         btnLiveAudio.setOnClickListener { openLiveAudio(dev) }
         btnLocal.setOnClickListener { openLocalCache(dev) }
         btnCloud.setOnClickListener { openCloudCache(dev) }
+        btnQSaver.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_SAVER) }
         btnQStd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_STANDARD) }
         btnQFhd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_FHD) }
 
         cardRefs[dev.folder] = CardRefs(
             dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvErr,
             btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud,
-            btnQStd, btnQFhd
+            btnQSaver, btnQStd, btnQFhd
         )
         devicesContainer.addView(
             card,
@@ -865,6 +868,7 @@ class ControlActivity : Activity() {
             if (btn.typeface?.style != style) btn.setTypeface(Typeface.DEFAULT, style)
             setAlphaIfChanged(btn, if (recEnabled) 1f else 0.4f)
         }
+        styleQ(r.btnQSaver, "省流量", q == Prefs.QUALITY_SAVER)
         styleQ(r.btnQStd, "标准", q == Prefs.QUALITY_STANDARD)
         styleQ(r.btnQFhd, "全高清", q == Prefs.QUALITY_FHD)
     }
