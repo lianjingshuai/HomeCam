@@ -2224,10 +2224,13 @@ class RecorderEngine(
         }
         val motion = changed >= 24 || (changed >= 14 && motionConsecutive >= 2)
         if (motion && changed >= 1) {
-            val l = (minBx - 1).coerceAtLeast(0).toFloat() / MOTION_GX
-            val r = (maxBx + 2).coerceAtMost(MOTION_GX).toFloat() / MOTION_GX
-            val t = (minBy - 1).coerceAtLeast(0).toFloat() / MOTION_GY
-            val b = (maxBy + 2).coerceAtMost(MOTION_GY).toFloat() / MOTION_GY
+            // 只加很小余量（旧版每边外扩一整块约 120px，容易顶到画面边缘）；范围限制在画面内
+            val mx = 0.012f
+            val my = 0.012f
+            val l = (minBx.toFloat() / MOTION_GX - mx).coerceIn(0f, 1f)
+            val r = ((maxBx + 1).toFloat() / MOTION_GX + mx).coerceIn(0f, 1f)
+            val t = (minBy.toFloat() / MOTION_GY - my).coerceIn(0f, 1f)
+            val b = ((maxBy + 1).toFloat() / MOTION_GY + my).coerceIn(0f, 1f)
             val est = lastVideoSessionRelUs + (nowMs - lastVideoSessionWallMs).coerceAtLeast(0L) * 1000L
             motionBuilder?.onMotionSample(est, nowMs, true, MotionBox(l, t, r, b))
         }

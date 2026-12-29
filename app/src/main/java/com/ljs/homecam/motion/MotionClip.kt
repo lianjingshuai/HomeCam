@@ -1039,16 +1039,25 @@ object MotionClipTranscoder {
         val px = max(4f, outW / 180f)
         val tx = px / outW * 2f
         val ty = px / outH * 2f
+        // 边框全部画在框内侧，避免变动区域贴到画面边缘时边框跑到画面外被裁掉
+        val xL2 = xL + tx
+        val xR2 = xR - tx
+        val yT2 = yT - ty
+        val yB2 = yB + ty
         val buf = directFloats(
             floatArrayOf(
-                xL - tx, yT + ty, xR + tx, yT + ty, xR + tx, yT,
-                xL - tx, yT + ty, xR + tx, yT, xL - tx, yT,
-                xL - tx, yB, xR + tx, yB, xR + tx, yB - ty,
-                xL - tx, yB, xR + tx, yB - ty, xL - tx, yB - ty,
-                xL - tx, yB, xL, yB, xL, yT,
-                xL - tx, yB, xL, yT, xL - tx, yT,
-                xR, yB, xR + tx, yB, xR + tx, yT,
-                xR, yB, xR + tx, yT, xR, yT
+                // 上边（框内）
+                xL, yT, xR, yT, xR, yT2,
+                xL, yT, xR, yT2, xL, yT2,
+                // 下边（框内）
+                xL, yB, xR, yB, xR, yB2,
+                xL, yB, xR, yB2, xL, yB2,
+                // 左边（框内）
+                xL, yB, xL2, yB, xL2, yT,
+                xL, yB, xL2, yT, xL, yT,
+                // 右边（框内）
+                xR2, yB, xR, yB, xR, yT,
+                xR2, yB, xR, yT, xR2, yT
             )
         )
         GLES20.glUseProgram(prog)
