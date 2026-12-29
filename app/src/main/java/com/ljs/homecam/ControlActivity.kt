@@ -335,19 +335,21 @@ class ControlActivity : Activity() {
         }
         Thread({
             var st: PhoneStatus
+            var c: HttpURLConnection? = null
             try {
-                val c = URL(cam + "/status").openConnection() as HttpURLConnection
+                c = URL(cam + "/status").openConnection() as HttpURLConnection
                 c.connectTimeout = REMOTE_CONNECT_TIMEOUT
                 c.readTimeout = REMOTE_READ_TIMEOUT
                 val code = c.responseCode
                 val body = c.inputStream.bufferedReader().use { it.readText() }
-                try {
-                    c.disconnect()
-                } catch (_: Exception) {
-                }
                 st = if (code == 200) parseStatus(body) else PhoneStatus(ok = false, fetchedAt = System.currentTimeMillis())
             } catch (_: Exception) {
                 st = PhoneStatus(ok = false, fetchedAt = System.currentTimeMillis())
+            } finally {
+                try {
+                    c?.disconnect()
+                } catch (_: Exception) {
+                }
             }
             synchronized(statusLock) { statusFetching.remove(key) }
             runOnUiThread {
@@ -1105,16 +1107,13 @@ class ControlActivity : Activity() {
         Thread({
             var ok = false
             var err = "连接失败"
+            var c: HttpURLConnection? = null
             try {
-                val c = URL(cam + "/control?action=" + URLEncoder.encode(action, "UTF-8") + extraQuery).openConnection() as HttpURLConnection
+                c = URL(cam + "/control?action=" + URLEncoder.encode(action, "UTF-8") + extraQuery).openConnection() as HttpURLConnection
                 c.connectTimeout = 3000
                 c.readTimeout = 5000
                 val code = c.responseCode
                 val body = c.inputStream.bufferedReader().use { it.readText() }
-                try {
-                    c.disconnect()
-                } catch (_: Exception) {
-                }
                 val j = try {
                     JSONObject(body)
                 } catch (_: Exception) {
@@ -1127,6 +1126,11 @@ class ControlActivity : Activity() {
                 }
             } catch (e: Exception) {
                 err = e.message ?: "连接失败"
+            } finally {
+                try {
+                    c?.disconnect()
+                } catch (_: Exception) {
+                }
             }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
@@ -1409,6 +1413,7 @@ class ControlActivity : Activity() {
     }
 
     private fun fetchCloudCount(folder: String, type: String): Long {
+        var c: HttpURLConnection? = null
         return try {
             val base = Prefs.pcUrl(this)
             if (base.isEmpty()) return -1L
@@ -1416,18 +1421,19 @@ class ControlActivity : Activity() {
                 base.trimEnd('/') + "/files?device=" + URLEncoder.encode(folder, "UTF-8") +
                         "&type=" + type + "&limit=1"
             )
-            val c = url.openConnection() as HttpURLConnection
+            c = url.openConnection() as HttpURLConnection
             c.connectTimeout = 4000
             c.readTimeout = 6000
             val code = c.responseCode
             val n = c.getHeaderField("X-Total-Count")?.toLongOrNull() ?: -1L
-            try {
-                c.disconnect()
-            } catch (_: Exception) {
-            }
             if (code == 200 && n >= 0) n else -1L
         } catch (_: Exception) {
             -1L
+        } finally {
+            try {
+                c?.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1637,20 +1643,22 @@ class ControlActivity : Activity() {
             Thread({
                 var ok = false
                 var msg: String
+                var c: HttpURLConnection? = null
                 try {
-                    val c = URL(url.trimEnd('/') + "/ping").openConnection() as HttpURLConnection
+                    c = URL(url.trimEnd('/') + "/ping").openConnection() as HttpURLConnection
                     c.connectTimeout = 4000
                     c.readTimeout = 4000
                     val code = c.responseCode
                     val body = c.inputStream.bufferedReader().use { it.readText() }
-                    try {
-                        c.disconnect()
-                    } catch (_: Exception) {
-                    }
                     ok = code == 200 && body.trim().equals("pong", ignoreCase = true)
                     msg = if (ok) "连接成功 ✓ 电脑端在线" else "连接失败：HTTP $code"
                 } catch (e: Exception) {
                     msg = "连接失败：${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    try {
+                        c?.disconnect()
+                    } catch (_: Exception) {
+                    }
                 }
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread

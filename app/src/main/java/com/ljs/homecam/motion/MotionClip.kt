@@ -60,6 +60,8 @@ class MotionClipBuilder(
         const val MAX_CLIP_MS = 60_000L
         private const val CONTINUE_MOTION_WINDOW_US = 1_000_000L
         private const val MAX_KEEP_US = 12_000_000L
+        /** 事件等待期样本硬上限：视频异常停流时防止 pending 无限增长 */
+        private const val MAX_PENDING_SAMPLES = 4096
     }
 
     private data class Sample(val relUs: Long, val data: ByteArray, val flags: Int, val key: Boolean)
@@ -208,9 +210,14 @@ class MotionClipBuilder(
         audioRing.addLast(s)
         trimAudioLocked()
         val w = writer
-        if (w != null && relUs >= eventVideoStartRelUs) {
-            pending.add(PendingSample(relUs, false, data, flags, false))
-            flushPendingLocked()
+        if (w != null) {
+            if (relUs >= eventVideoStartRelUs) {
+                pending.add(PendingSample(relUs, false, data, flags, false))
+                flushPendingLocked()
+            }
+            if (writer != null && pending.size > MAX_PENDING_SAMPLES) {
+                finishEventLocked()
+            }
         }
     }
 
@@ -245,6 +252,12 @@ class MotionClipBuilder(
     }
 
     private fun trimAudioLocked() {
+        val newestAudio = audioRing.lastOrNull()?.relUs
+        if (newestAudio != null) {
+            // 按音频自身最新时间兜底裁剪：即使视频编码停流，音频环也不会无限增长
+            val minKeep = newestAudio - MAX_KEEP_US - 500_000L
+            while (audioRing.size > 1 && audioRing.first().relUs < minKeep) audioRing.removeFirst()
+        }
         val firstVideo = videoRing.firstOrNull()?.relUs ?: return
         val minRel = firstVideo - 100_000L
         while (audioRing.size > 1 && audioRing.first().relUs < minRel) audioRing.removeFirst()
@@ -255,8 +268,12 @@ class MotionClipBuilder(
         while (videoRing.size > 2 && newest - videoRing.first().relUs > MAX_KEEP_US) {
             var idx = 1
             while (idx < videoRing.size && !videoRing[idx].key) idx++
-            if (idx >= videoRing.size) break
-            repeat(idx) { videoRing.removeFirst() }
+            if (idx >= videoRing.size) {
+                // 关键帧异常缺失时按时间硬裁剪，保证环形缓冲有界
+                videoRing.removeFirst()
+            } else {
+                repeat(idx) { videoRing.removeFirst() }
+            }
         }
         trimAudioLocked()
     }

@@ -60,19 +60,21 @@ object Devices {
     /** 从电脑端拉取设备列表原始 JSON；失败返回 null */
     fun fetchRaw(pcUrl: String): String? {
         if (pcUrl.isEmpty()) return null
+        var c: HttpURLConnection? = null
         return try {
-            val c = URL(pcUrl.trimEnd('/') + "/devices").openConnection() as HttpURLConnection
+            c = URL(pcUrl.trimEnd('/') + "/devices").openConnection() as HttpURLConnection
             c.connectTimeout = 4000
             c.readTimeout = 6000
             val code = c.responseCode
             val body = c.inputStream.bufferedReader().use { it.readText() }
-            try {
-                c.disconnect()
-            } catch (_: Exception) {
-            }
             if (code == 200) body else null
         } catch (_: Exception) {
             null
+        } finally {
+            try {
+                c?.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 

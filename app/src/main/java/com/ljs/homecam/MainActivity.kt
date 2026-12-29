@@ -349,6 +349,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun fetchCloudCount(folder: String, type: String): Long {
+        var c: HttpURLConnection? = null
         return try {
             val base = Prefs.pcUrl(this)
             if (base.isEmpty()) return -1L
@@ -356,18 +357,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 base.trimEnd('/') + "/files?device=" + URLEncoder.encode(folder, "UTF-8") +
                         "&type=" + type + "&limit=1"
             )
-            val c = url.openConnection() as HttpURLConnection
+            c = url.openConnection() as HttpURLConnection
             c.connectTimeout = 4000
             c.readTimeout = 6000
             val code = c.responseCode
             val n = c.getHeaderField("X-Total-Count")?.toLongOrNull() ?: -1L
-            try {
-                c.disconnect()
-            } catch (_: Exception) {
-            }
             if (code == 200 && n >= 0) n else -1L
         } catch (_: Exception) {
             -1L
+        } finally {
+            try {
+                c?.disconnect()
+            } catch (_: Exception) {
+            }
         }
     }
 

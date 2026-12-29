@@ -49,6 +49,7 @@ object Prefs {
     fun setDeviceName(c: Context, name: String) = sp(c).edit().putString("device_name", name.trim()).apply()
 
     /** 设备唯一 ID（首次生成后固定；电脑端据此区分同名手机） */
+    @Synchronized
     fun deviceId(c: Context): String {
         val cur = sp(c).getString("device_id", "") ?: ""
         if (cur.isNotEmpty()) return cur
@@ -156,19 +157,23 @@ object Prefs {
     fun statUploadedAudio(c: Context): Long = sp(c).getLong("stat_up_audio", 0L)
 
     /** 录制时长（每个逻辑分钟只算一次：视频模式看在 mp4 保存、仅音频模式看在 m4a 保存） */
+    @Synchronized
     fun addStatRecordMs(c: Context, durMs: Long) {
         val cur = sp(c)
         cur.edit().putLong("stat_record_ms", cur.getLong("stat_record_ms", 0L) + durMs.coerceAtLeast(0)).apply()
     }
 
+    @Synchronized
     fun addStatVideoSegment(c: Context) {
         sp(c).edit().putLong("stat_video_seg", statVideoSegments(c) + 1).apply()
     }
 
+    @Synchronized
     fun addStatAudioSegment(c: Context) {
         sp(c).edit().putLong("stat_audio_seg", statAudioSegments(c) + 1).apply()
     }
 
+    @Synchronized
     fun addStatUploaded(c: Context, audio: Boolean) {
         val cur = sp(c)
         if (audio) {
@@ -181,6 +186,7 @@ object Prefs {
     /** 老版本/重装后一次性从云端回填视频+音频数量（已回填过返回 true） */
     fun statsCloudBackfilled(c: Context): Boolean = sp(c).getBoolean("stats_cloud_backfilled", false)
 
+    @Synchronized
     fun backfillStatsFromCloud(c: Context, cloudVideo: Long, cloudAudio: Long, localVideo: Long, localAudio: Long) {
         val cur = sp(c)
         val upV = maxOf(statUploadedVideo(c), cloudVideo.coerceAtLeast(0))

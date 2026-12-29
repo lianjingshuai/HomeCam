@@ -33,6 +33,7 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var running = false
     private var thread: Thread? = null
     private var conn: HttpURLConnection? = null
+    private var videoGen = 0
 
     private var audioPlayer: LivePcmPlayer? = null
     @Volatile private var audioOk = false
@@ -133,6 +134,7 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
 
     private fun disconnect() {
         running = false
+        videoGen++
         try {
             conn?.disconnect()
         } catch (_: Exception) {
@@ -184,8 +186,9 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         val who = intent.getStringExtra("title") ?: ""
         val urlStr = "$base/live.h264"
         running = true
+        val gen = ++videoGen
         info.text = (if (who.isNotEmpty()) "$who · " else "") + "连接中: $urlStr"
-        val t = Thread({ videoLoop(urlStr) }, "hc-live-view")
+        val t = Thread({ videoLoop(urlStr, gen) }, "hc-live-view")
         t.isDaemon = true
         thread = t
         t.start()
@@ -218,15 +221,18 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
-    private fun videoLoop(urlStr: String) {
+    private fun videoLoop(urlStr: String, gen: Int) {
         var gotFrame = false
+        var localConn: HttpURLConnection? = null
         try {
             val c = URL(urlStr).openConnection() as HttpURLConnection
+            localConn = c
             conn = c
             c.connectTimeout = 12000
             c.readTimeout = 15000
             c.setRequestProperty("Connection", "close")
             val code = c.responseCode
+            if (gen != videoGen) return
             if (code != 200) {
                 ui(
                     when (code) {
@@ -241,7 +247,7 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
             val hdr = ByteArray(14)
             var lastStatAt = SystemClock.elapsedRealtime()
             var framesInWin = 0
-            while (running) {
+            while (running && gen == videoGen) {
                 if (!readFully(inp, hdr, 14)) break
                 val type = hdr[0].toInt() and 0xFF
                 val len = ((hdr[1].toInt() and 0xFF) shl 24) or ((hdr[2].toInt() and 0xFF) shl 16) or
@@ -252,6 +258,7 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
                 if (len < 0 || len > 8 * 1024 * 1024) break
                 val data = ByteArray(len)
                 if (len > 0 && !readFully(inp, data, len)) break
+                if (gen != videoGen) break
                 if (type == 1) {
                     val cfg = parseVideoCfg(data)
                     if (cfg != null) configureDecoder(cfg)
@@ -274,16 +281,17 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
                     ui("实时画面 ${fps}fps · $tip")
                 }
             }
-            if (running) {
+            if (running && gen == videoGen) {
                 ui(if (gotFrame) "连接已断开，点「重新连接」" else "未收到画面，点「重新连接」")
             }
         } catch (e: Exception) {
-            if (running) ui("连接失败: ${e.message}\n$urlStr\n点「重新连接」")
+            if (running && gen == videoGen) ui("连接失败: ${e.message}\n$urlStr\n点「重新连接」")
         } finally {
             try {
-                conn?.disconnect()
+                localConn?.disconnect()
             } catch (_: Exception) {
             }
+            if (conn === localConn) conn = null
         }
     }
 
@@ -324,17 +332,23 @@ class LiveActivity : Activity(), SurfaceHolder.Callback {
         releaseDecoderLocked()
         val cfg = pendingCfg ?: return
         val s = decSurface ?: return
+        var d: MediaCodec? = null
         try {
             val fmt = MediaFormat.createVideoFormat(cfg.mime, cfg.w, cfg.h)
             for (i in cfg.csds.indices) fmt.setByteBuffer("csd-$i", ByteBuffer.wrap(cfg.csds[i]))
             fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1024 * 1024)
             val dec = MediaCodec.createDecoderByType(cfg.mime)
+            d = dec
             dec.configure(fmt, s, null, 0)
             dec.start()
             decoder = dec
             decExpectKey = true
             decFrames = 0
         } catch (e: Exception) {
+            try {
+                d?.release()
+            } catch (_: Exception) {
+            }
             decoder = null
             ui("解码器启动失败: ${e.message}")
         }

@@ -250,7 +250,7 @@ class Uploader(
                             } catch (_: Exception) {
                             }
                             cooldownUntil.remove(f.name)
-                            CamState.uploadedCount++
+                            synchronized(CamState) { CamState.uploadedCount++ }
                             if (!f.name.contains("_motion")) {
                                 Prefs.addStatUploaded(ctx, f.name.endsWith(".m4a"))
                             }

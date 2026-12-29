@@ -444,6 +444,7 @@ class RecorderEngine(
     @Volatile private var lastFrameAtMs = 0L
     private var cameraOpenInFlight = false
     private var cameraOpenAttemptAt = 0L
+    private var cameraGen = 0
     private val frameWatchdog = object : Runnable {
         override fun run() {
             try {
@@ -607,9 +608,10 @@ class RecorderEngine(
 
     @SuppressLint("MissingPermission")
     private fun openCamera() {
-        if (released) return
+        if (released || cameraOpenInFlight) return
         cameraOpenInFlight = true
         cameraOpenAttemptAt = SystemClock.elapsedRealtime()
+        val gen = ++cameraGen
         val wantFront = facingFront
         try {
             val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -671,9 +673,9 @@ class RecorderEngine(
                 } catch (_: Exception) {
                 }
                 camHandler.post {
-                    if (released) return@post
+                    if (released || gen != cameraGen) return@post
                     try {
-                        cm.openCamera(cid, deviceCallback, camHandler)
+                        cm.openCamera(cid, newDeviceCallback(gen), camHandler)
                     } catch (e: Exception) {
                         cameraOpenInFlight = false
                         lastError = "打开摄像头失败: ${e.message}"
@@ -712,50 +714,66 @@ class RecorderEngine(
             ?: ranges.maxByOrNull { it.upper }
     }
 
-    private val deviceCallback = object : CameraDevice.StateCallback() {
-        override fun onOpened(cam: CameraDevice) {
-            cameraOpenInFlight = false
-            if (released) {
+    private fun newDeviceCallback(gen: Int): CameraDevice.StateCallback =
+        object : CameraDevice.StateCallback() {
+            override fun onOpened(cam: CameraDevice) {
+                if (released || gen != cameraGen) {
+                    cameraOpenInFlight = false
+                    try {
+                        cam.close()
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
+                cameraOpenInFlight = false
+                cameraDevice = cam
+                startSession(cam)
+            }
+
+            override fun onDisconnected(cam: CameraDevice) {
+                if (gen != cameraGen) {
+                    try {
+                        cam.close()
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
+                cameraOpenInFlight = false
                 try {
                     cam.close()
                 } catch (_: Exception) {
                 }
-                return
+                if (cameraDevice === cam) {
+                    cameraDevice = null
+                    captureSession = null
+                }
+                lastError = "摄像头被其他应用占用，自动重试中…"
+                notifyState()
+                if (!released) scheduleRetry()
             }
-            cameraDevice = cam
-            startSession(cam)
-        }
 
-        override fun onDisconnected(cam: CameraDevice) {
-            cameraOpenInFlight = false
-            try {
-                cam.close()
-            } catch (_: Exception) {
+            override fun onError(cam: CameraDevice, error: Int) {
+                if (gen != cameraGen) {
+                    try {
+                        cam.close()
+                    } catch (_: Exception) {
+                    }
+                    return
+                }
+                cameraOpenInFlight = false
+                try {
+                    cam.close()
+                } catch (_: Exception) {
+                }
+                if (cameraDevice === cam) {
+                    cameraDevice = null
+                    captureSession = null
+                }
+                lastError = "摄像头错误 $error，自动重试中…"
+                notifyState()
+                if (!released) scheduleRetry()
             }
-            if (cameraDevice === cam) {
-                cameraDevice = null
-                captureSession = null
-            }
-            lastError = "摄像头被其他应用占用，自动重试中…"
-            notifyState()
-            if (!released) scheduleRetry()
         }
-
-        override fun onError(cam: CameraDevice, error: Int) {
-            cameraOpenInFlight = false
-            try {
-                cam.close()
-            } catch (_: Exception) {
-            }
-            if (cameraDevice === cam) {
-                cameraDevice = null
-                captureSession = null
-            }
-            lastError = "摄像头错误 $error，自动重试中…"
-            notifyState()
-            if (!released) scheduleRetry()
-        }
-    }
 
     private fun startSession(cam: CameraDevice) {
         val surf = inputSurface ?: return
@@ -791,6 +809,8 @@ class RecorderEngine(
                     } catch (e: Exception) {
                         lastError = "启动预览失败: ${e.message}"
                         notifyState()
+                        closeCamera()
+                        scheduleRetry()
                     }
                 }
 
@@ -798,6 +818,7 @@ class RecorderEngine(
                     lastError = "相机会话配置失败"
                     Log.w(TAG, "session configure failed")
                     notifyState()
+                    closeCamera()
                     scheduleRetry()
                 }
             }, camHandler)
@@ -816,6 +837,7 @@ class RecorderEngine(
     }
 
     private fun closeCamera() {
+        cameraGen++
         cameraOpenInFlight = false
         try {
             captureSession?.close()
@@ -1597,18 +1619,25 @@ class RecorderEngine(
             // 取证级存档音轨（48kHz）：不做 AGC/降噪，直接把原始 PCM 编码成最高可用码率的 AAC-LC（优先 256kbps，失败逐级回退）
             var c: MediaCodec? = null
             for (br in intArrayOf(256_000, 192_000, 128_000, 64_000)) {
+                var cc: MediaCodec? = null
                 try {
                     val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1)
                     fmt.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                     fmt.setInteger(MediaFormat.KEY_BIT_RATE, br)
                     fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
-                    val cc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-                    cc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    cc.start()
-                    c = cc
+                    val m = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                    cc = m
+                    m.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    m.start()
+                    c = m
+                    cc = null
                     Log.i(TAG, "audio encoder bitrate=$br")
                     break
                 } catch (e: Exception) {
+                    try {
+                        cc?.release()
+                    } catch (_: Exception) {
+                    }
                     Log.w(TAG, "audio encoder $br err: ${e.message}")
                 }
             }
