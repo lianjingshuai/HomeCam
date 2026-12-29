@@ -40,7 +40,8 @@ data class MotionBoxPoint(val ptsUs: Long, val box: MotionBox)
  * 变动片段构建器（挂在 RecorderEngine 上）：
  *  - 录制中维护最近若干秒已编码的视频/音频样本环形缓冲（从关键帧对齐，不重新编码原视频）；
  *  - 画面变动事件：前 3 秒 + 变动期间 + 后 3 秒，直接从环形缓冲/实时样本封装成 mp4；
- *  - 最后一次变动后 5 秒没有新变动才结束事件（5 秒内再动会合并），但片段只保存到最后一次变动后 3 秒；
+ *  - 最后一次变动后 9 秒没有新变动才结束事件（9 秒内再动会合并），但片段只保存到最后一次变动后 3 秒；
+ *  - 持续变动时单个片段最长约 60 秒，到下一个关键帧无缝切分成新片段（不重合、不丢画面），避免临时文件无限增长；
  *  - 直接把原始变动片段保存到 motionDir（不转码、不画框，保留原画质和原声）；
  *  - 原始录像/音频分段完全不受影响。
  */
@@ -54,7 +55,10 @@ class MotionClipBuilder(
         /** 片段结尾保留的变动后余量 */
         const val POST_MS = 3000L
         /** 最后一次变动后多久没有新变动才结束事件（期间再动则继续同一片段） */
-        const val END_GAP_MS = 5000L
+        const val END_GAP_MS = 9000L
+        /** 持续变动时单个片段的最长时长，达到后在下一个关键帧处切分 */
+        const val MAX_CLIP_MS = 60_000L
+        private const val CONTINUE_MOTION_WINDOW_US = 1_000_000L
         private const val MAX_KEEP_US = 12_000_000L
     }
 
@@ -184,6 +188,12 @@ class MotionClipBuilder(
         videoRing.addLast(s)
         trimRingsLocked()
         if (writer != null) {
+            // 持续变动达到最长时长：在关键帧处收尾当前片段并立即用该关键帧开启下一段，首尾相接不重合
+            if (isKey && relUs - eventVideoStartRelUs >= MAX_CLIP_MS * 1000L &&
+                relUs - eventLastMotionRelUs <= CONTINUE_MOTION_WINDOW_US) {
+                flushPendingLocked()
+                rotateEventLocked(relUs)
+            }
             pending.add(PendingSample(relUs, true, data, flags, isKey))
             flushPendingLocked()
             if (relUs >= eventLastMotionRelUs + END_GAP_MS * 1000L) {
@@ -197,7 +207,8 @@ class MotionClipBuilder(
         val s = Sample(relUs, data, flags, false)
         audioRing.addLast(s)
         trimAudioLocked()
-        if (writer != null) {
+        val w = writer
+        if (w != null && relUs >= eventVideoStartRelUs) {
             pending.add(PendingSample(relUs, false, data, flags, false))
             flushPendingLocked()
         }
@@ -205,8 +216,8 @@ class MotionClipBuilder(
 
     /**
      * 只写入「最后一次变动 + POST_MS（3 秒）」以内的实时样本；
-     * 之后的样本先暂存在 pending 里（最多 2 秒），如果期间又有变动则一并写入继续同一片段，
-     * 如果没有变动到 END_GAP_MS（5 秒）结束事件，则丢弃 pending，片段正好截止到最后一次变动后 3 秒。
+     * 之后的样本先暂存在 pending 里（最多 6 秒），如果期间又有变动则一并写入继续同一片段，
+     * 如果没有变动到 END_GAP_MS（9 秒）结束事件，则丢弃 pending，片段正好截止到最后一次变动后 3 秒。
      */
     private fun flushPendingLocked() {
         val w = writer
@@ -317,10 +328,21 @@ class MotionClipBuilder(
         val firstPts = (estRelUs - startRelUs).coerceAtLeast(0L)
         eventTimeline.add(MotionBoxPoint(firstPts, box))
         val clipStartWall = System.currentTimeMillis() - (estRelUs - startRelUs).coerceAtLeast(0L) / 1000L
+        if (!openEventWriterLocked(startRelUs, clipStartWall)) return
+        val ew = writer ?: return
+        for (s in preVideo) ew.writeVideo(s.relUs, s.flags, s.data, s.key)
+        for (s in audioRing) {
+            if (s.relUs >= startRelUs) ew.writeAudio(s.relUs, s.flags, s.data)
+        }
+        Log.i(TAG, "motion event start clipStartRel=${startRelUs / 1000L}ms pre=${preVideo.size}v final=$eventFinalName")
+    }
+
+    private fun openEventWriterLocked(startRelUs: Long, clipStartWall: Long): Boolean {
+        val vf = videoFmt ?: return false
         val base = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(clipStartWall)) + "_motion"
         val finalName = uniqueNameLocked(motionDir, base + ".mp4")
         val rawFile = File(motionDir, ".raw_$finalName")
-        try {
+        return try {
             rawFile.delete()
             val mx = MediaMuxer(rawFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val vt = mx.addTrack(copyFormat(vf))
@@ -334,17 +356,12 @@ class MotionClipBuilder(
                 }
             }
             mx.start()
-            val ew = EventWriter(mx, vt, at, startRelUs, rawFile)
-            writer = ew
+            writer = EventWriter(mx, vt, at, startRelUs, rawFile)
             eventFinalName = finalName
             eventRawFile = rawFile
-            for (s in preVideo) ew.writeVideo(s.relUs, s.flags, s.data, s.key)
-            for (s in audioRing) {
-                if (s.relUs >= startRelUs) ew.writeAudio(s.relUs, s.flags, s.data)
-            }
-            Log.i(TAG, "motion event start clipStartRel=${startRelUs / 1000L}ms pre=${preVideo.size}v final=$finalName")
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "motion event start err: ${e.message}")
+            Log.w(TAG, "motion writer open err: ${e.message}")
             try {
                 rawFile.delete()
             } catch (_: Exception) {
@@ -352,6 +369,27 @@ class MotionClipBuilder(
             writer = null
             eventRawFile = null
             eventFinalName = ""
+            false
+        }
+    }
+
+    /** 持续变动切分：关闭并保存当前片段，从 newStartRelUs 的关键帧开始一个紧接的新片段 */
+    private fun rotateEventLocked(newStartRelUs: Long) {
+        val old = writer ?: return
+        writer = null
+        pending.clear()
+        val oldRaw = old.close()
+        val oldName = eventFinalName
+        eventFinalName = ""
+        eventRawFile = null
+        saveRawClipLocked(oldRaw, oldName)
+        eventVideoStartRelUs = newStartRelUs
+        if (eventLastMotionRelUs < newStartRelUs) eventLastMotionRelUs = newStartRelUs
+        eventBox = null
+        eventTimeline = ArrayList()
+        eventTimeline.add(MotionBoxPoint(0L, MotionBox(0f, 0f, 1f, 1f)))
+        if (openEventWriterLocked(newStartRelUs, System.currentTimeMillis())) {
+            Log.i(TAG, "motion event rotate startRel=${newStartRelUs / 1000L}ms final=$eventFinalName")
         }
     }
 
@@ -368,21 +406,19 @@ class MotionClipBuilder(
     private fun finishEventLocked() {
         val ew = writer ?: return
         writer = null
-        // 只保留最后变动后 3 秒内的样本；等待 5 秒期间暂存的多余 2 秒尾部直接丢弃
+        // 只保留最后变动后 3 秒内的样本；等待 9 秒期间暂存的尾部样本直接丢弃
         pending.clear()
-        val raw = ew.close() ?: return
+        val raw = ew.close()
         val finalName = eventFinalName
         eventFinalName = ""
         eventRawFile = null
-        val timeline = ArrayList(eventTimeline)
         eventTimeline = ArrayList()
-        if (timeline.isEmpty()) {
-            try {
-                raw.delete()
-            } catch (_: Exception) {
-            }
-            return
-        }
+        eventBox = null
+        saveRawClipLocked(raw, finalName)
+    }
+
+    private fun saveRawClipLocked(raw: File?, finalName: String) {
+        if (raw == null || finalName.isEmpty()) return
         try {
             if (!raw.exists() || raw.length() <= 1024 || !isValidMp4(raw)) {
                 Log.w(TAG, "motion raw invalid: ${raw.name} (${raw.length()})")
@@ -410,6 +446,10 @@ class MotionClipBuilder(
             }
         } catch (e: Exception) {
             Log.w(TAG, "motion finalize err: ${e.message}")
+            try {
+                raw.delete()
+            } catch (_: Exception) {
+            }
         }
     }
 
