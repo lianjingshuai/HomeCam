@@ -197,15 +197,22 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    if CacheDir = '' then CacheDir := CachePage.Values[0];
-    ForceDirectories(CacheDir);
     ForceDirectories(ExpandConstant('{userappdata}\HomeCam'));
-    if WizardIsTaskSelected('autostart') then AutoStr := 'true' else AutoStr := 'false';
-    S := AnsiString('{' + #13#10 +
-         '  "port": 8090,' + #13#10 +
-         '  "save_dir": "' + JsonEscape(CacheDir) + '",' + #13#10 +
-         '  "autostart": ' + AutoStr + #13#10 +
-         '}' + #13#10);
-    SaveStringToFile(ConfigPath(), S, False);
+    // 升级安装时保留已有配置（端口/缓存路径/自启动设置）；仅首次安装写入默认配置
+    if not FileExists(ConfigPath()) then
+    begin
+      if (CachePage <> nil) and (CachePage.Values[0] <> '') then
+        CacheDir := CachePage.Values[0]
+      else
+        CacheDir := DefaultCacheDir();
+      ForceDirectories(CacheDir);
+      if WizardIsTaskSelected('autostart') then AutoStr := 'true' else AutoStr := 'false';
+      S := AnsiString('{' + #13#10 +
+           '  "port": 8090,' + #13#10 +
+           '  "save_dir": "' + JsonEscape(CacheDir) + '",' + #13#10 +
+           '  "autostart": ' + AutoStr + #13#10 +
+           '}' + #13#10);
+      SaveStringToFile(ConfigPath(), S, False);
+    end;
   end;
 end;
