@@ -251,7 +251,9 @@ class Uploader(
                             }
                             cooldownUntil.remove(f.name)
                             CamState.uploadedCount++
-                            Prefs.addStatUploaded(ctx, f.name.endsWith(".m4a"))
+                            if (!f.name.contains("_motion")) {
+                                Prefs.addStatUploaded(ctx, f.name.endsWith(".m4a"))
+                            }
                             CamState.pendingUploads = listPending().size
                             CamState.uploadStatus = "已上传 ${f.name}（待上传 ${CamState.pendingUploads} 个）"
                             onChanged()
@@ -385,6 +387,7 @@ class Uploader(
             qs.append("&client=").append(enc(Prefs.deviceId(ctx)))
             qs.append("&label=").append(enc(Prefs.deviceName(ctx)))
             qs.append("&port=").append(Prefs.PORT)
+            if (f.name.contains("_motion")) qs.append("&type=motion")
             NetInfo.tailscaleIp()?.let { qs.append("&ip=").append(enc(it)) }
             val url = URL(base.trimEnd('/') + "/upload?" + qs)
             val c = url.openConnection() as HttpURLConnection

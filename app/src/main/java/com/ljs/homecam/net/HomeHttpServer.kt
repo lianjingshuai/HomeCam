@@ -31,8 +31,8 @@ import java.util.concurrent.Executors
  *  GET /ping          存活探测
  *  GET /status        录制状态 JSON（含电量、录制/上传统计等，多手机页面按此显示每台手机的数据）
  *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]  远程控制录制/画质（Tailscale 内网内受信任查看端）
- *  GET /files         本机缓存列表 JSON（?type=audio 列纯音频 m4a，默认视频 mp4）
- *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio 取纯音频）
+ *  GET /files         本机缓存列表 JSON（?type=audio 音频 m4a / ?type=motion 变动片段 mp4，默认视频）
+ *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio|motion）
  *  GET /live.mjpg     实时画面（MJPEG，旧版查看端兼容保留）
  *  GET /live.h264     实时画面（复用录像编码器的 H.264/HEVC 低延迟流，30fps）
  *  GET /live.pcm      实时声音（24kHz 单声道 16bit PCM）
@@ -41,6 +41,7 @@ class HomeHttpServer(
     private val port: Int,
     private val videoDir: () -> File,
     private val audioDir: () -> File,
+    private val motionDir: () -> File,
     private val engine: () -> RecorderEngine?,
     private val ctx: Context
 ) {
@@ -170,13 +171,16 @@ class HomeHttpServer(
             "/status" -> respond(out, 200, "application/json; charset=utf-8", statusJson().toByteArray())
             "/control" -> handleControl(out, queryParam(query, "action"), queryParam(query, "quality"))
             "/files" -> {
-                val audio = queryParam(query, "type") == "audio"
+                val type = (queryParam(query, "type") ?: "video").let { if (it == "audio" || it == "motion") it else "video" }
                 val off = queryParam(query, "offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val lim = queryParam(query, "limit")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                val (body, total) = filesJson(audio, off, lim)
+                val (body, total) = filesJson(type, off, lim)
                 respondTotal(out, body.toByteArray(), total)
             }
-            "/file" -> serveFile(out, method, headers, queryParam(query, "name"), queryParam(query, "type") == "audio")
+            "/file" -> {
+                val type = (queryParam(query, "type") ?: "video").let { if (it == "audio" || it == "motion") it else "video" }
+                serveFile(out, method, headers, queryParam(query, "name"), type)
+            }
             "/live.mjpg" -> serveMjpeg(sock, out)
             "/live.h264" -> serveLiveH264(sock, out)
             "/live.pcm" -> serveLivePcm(sock, out)
@@ -418,8 +422,13 @@ class HomeHttpServer(
         return BatteryInfo(pct, charging, full, watts)
     }
 
-    private fun filesJson(audio: Boolean, offset: Int = 0, limit: Int = 0): Pair<String, Int> {
-        val dir = if (audio) audioDir() else videoDir()
+    private fun filesJson(type: String, offset: Int = 0, limit: Int = 0): Pair<String, Int> {
+        val audio = type == "audio"
+        val dir = when (type) {
+            "audio" -> audioDir()
+            "motion" -> motionDir()
+            else -> videoDir()
+        }
         val ext = if (audio) ".m4a" else ".mp4"
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(ext) && !f.name.startsWith(".") }
             ?: emptyArray()
@@ -442,13 +451,18 @@ class HomeHttpServer(
         return Pair(arr.toString(), total)
     }
 
-    private fun serveFile(out: OutputStream, method: String, headers: Map<String, String>, name: String?, audio: Boolean = false) {
+    private fun serveFile(out: OutputStream, method: String, headers: Map<String, String>, name: String?, type: String = "video") {
         if (name == null || name.isEmpty() || name.contains('/') || name.contains('\\') || name.contains("..")) {
             respond(out, 400, "text/plain", "bad name".toByteArray())
             return
         }
+        val audio = type == "audio"
         val wantExt = if (audio) ".m4a" else ".mp4"
-        val dir = if (audio) audioDir() else videoDir()
+        val dir = when (type) {
+            "audio" -> audioDir()
+            "motion" -> motionDir()
+            else -> videoDir()
+        }
         val f = File(dir, name)
         if (!f.isFile || !name.endsWith(wantExt)) {
             respond(out, 404, "text/plain", "not found".toByteArray())

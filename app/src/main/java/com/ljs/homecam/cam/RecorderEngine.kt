@@ -40,6 +40,8 @@ import android.util.Log
 import android.util.Range
 import android.view.Surface
 import com.ljs.homecam.Prefs
+import com.ljs.homecam.motion.MotionBox
+import com.ljs.homecam.motion.MotionClipBuilder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -64,9 +66,19 @@ class RecorderEngine(
     private val audioDir: File,
     private val onSegmentSaved: (File, Long) -> Unit,
     private val onAudioSegmentSaved: (File, Long, Boolean) -> Unit,
-    private val audioOnly: Boolean = false
+    private val audioOnly: Boolean = false,
+    motionDir: File? = null,
+    onMotionClipSaved: (File) -> Unit = {}
 ) {
     fun isAudioOnly(): Boolean = audioOnly
+
+    private val motionBuilder: MotionClipBuilder? = if (!audioOnly && motionDir != null) {
+        try {
+            motionDir.mkdirs()
+        } catch (_: Exception) {
+        }
+        MotionClipBuilder(motionDir, onMotionClipSaved)
+    } else null
 
     companion object {
         private const val TAG = "HomeCamRec"
@@ -74,6 +86,11 @@ class RecorderEngine(
         const val VH = 1920
         private const val LIVE_W = 288
         private const val LIVE_H = 512
+        private const val MOTION_W = 54
+        private const val MOTION_H = 96
+        private const val MOTION_GX = 9
+        private const val MOTION_GY = 16
+        private const val MOTION_INTERVAL_MS = 180L
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val WM_W = 344
         private const val WM_H = 50
@@ -533,6 +550,7 @@ class RecorderEngine(
             closeCamera()
             facingFront = !facingFront
             Prefs.setCameraFront(ctx, facingFront)
+            motionResetRequested = true
             lastError = ""
             notifyState()
             openCamera()
@@ -974,16 +992,27 @@ class RecorderEngine(
                         if (buf != null) {
                             buf.position(info.offset)
                             buf.limit(info.offset + info.size)
-                            if (liveVideoClientCount > 0) {
+                            var sampleCopy: ByteArray? = null
+                            if (liveVideoClientCount > 0 || motionBuilder != null) {
                                 val cp = ByteArray(info.size)
                                 buf.get(cp, 0, info.size)
-                                liveCopy = cp
+                                sampleCopy = cp
+                                if (liveVideoClientCount > 0) liveCopy = cp
                                 buf.position(info.offset)
                                 buf.limit(info.offset + info.size)
                             }
                             if (muxerStarted && muxer != null && videoTrackIdx >= 0) {
                                 info.presentationTimeUs = rawPts - videoTsBase
                                 muxer!!.writeSampleData(videoTrackIdx, buf, info)
+                            }
+                            val mb = motionBuilder
+                            val cp = sampleCopy
+                            if (mb != null && cp != null) {
+                                if (motionVideoBaseUs < 0) motionVideoBaseUs = rawPts
+                                val relUs = rawPts - motionVideoBaseUs
+                                lastVideoSessionRelUs = relUs
+                                lastVideoSessionWallMs = SystemClock.elapsedRealtime()
+                                mb.onVideoSample(relUs, info.flags, cp, isKey)
                             }
                         }
                     }
@@ -1011,6 +1040,10 @@ class RecorderEngine(
             synchronized(muxerLock) {
                 videoOutputFormat = copyMediaFormat(format)
                 videoFmtReady = true
+                try {
+                    motionBuilder?.setVideoFormat(copyMediaFormat(format))
+                } catch (_: Exception) {
+                }
                 try {
                     val m = muxer
                     if (m != null && videoTrackIdx < 0) {
@@ -1260,6 +1293,16 @@ class RecorderEngine(
         dropSegment = false
         rotatePending = false
         pendingBoundaryWall = 0L
+        motionVideoBaseUs = -1L
+        motionAudioBaseUs = -1L
+        lastVideoSessionRelUs = -1L
+        motionPrevBlocks = null
+        motionConsecutive = 0
+        motionResetRequested = true
+        try {
+            motionBuilder?.resetSession()
+        } catch (_: Exception) {
+        }
         synchronized(liveVideoLock) {
             liveVideoFmtReadyInSeg = false
             liveVideoConfigBytes = null
@@ -1455,6 +1498,10 @@ class RecorderEngine(
             }
             finishSavedFile(savedTmp, savedStart)
             finishSavedAudioFile(savedAudioTmp, savedStart)
+            try {
+                motionBuilder?.finishActive()
+            } catch (_: Exception) {
+            }
             segmentStartMs = 0L
             notifyState()
             val doRestart = (restartAfterEnd || recording) && !released
@@ -1705,6 +1752,10 @@ class RecorderEngine(
             audioOutputFormat = copyMediaFormat(f)
             audioFmtReady = true
             try {
+                motionBuilder?.setAudioFormat(copyMediaFormat(f))
+            } catch (_: Exception) {
+            }
+            try {
                 val m = muxer
                 if (m != null && audioTrackIdx < 0) {
                     audioTrackIdx = m.addTrack(copyMediaFormat(f))
@@ -1756,6 +1807,18 @@ class RecorderEngine(
                             audioMuxer!!.writeSampleData(audioOnlyTrackIdx, b, info)
                         } catch (e: Exception) {
                             Log.w(TAG, "audio-only sample err: ${e.message}")
+                        }
+                    }
+                    val mb = motionBuilder
+                    if (mb != null) {
+                        try {
+                            b.position(info.offset)
+                            b.limit(info.offset + info.size)
+                            val cp = ByteArray(info.size)
+                            b.get(cp, 0, info.size)
+                            if (motionAudioBaseUs < 0) motionAudioBaseUs = rawPts
+                            mb.onAudioSample(rawPts - motionAudioBaseUs, info.flags, cp)
+                        } catch (_: Exception) {
                         }
                     }
                 }
@@ -1876,6 +1939,29 @@ class RecorderEngine(
         val st = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         liveBuf = ByteBuffer.allocateDirect(LIVE_W * LIVE_H * 4).order(ByteOrder.nativeOrder())
+
+        // motion detection FBO
+        GLES20.glGenTextures(1, tex, 0)
+        motionTexId = tex[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, motionTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, MOTION_W, MOTION_H, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+        )
+        GLES20.glGenFramebuffers(1, fb, 0)
+        motionFbo = fb[0]
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, motionFbo)
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+            GLES20.GL_TEXTURE_2D, motionTexId, 0
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        motionPixels = ByteBuffer.allocateDirect(MOTION_W * MOTION_H * 4).order(ByteOrder.nativeOrder())
+
         glInited = true
         Log.i(TAG, "GL init ok fboStatus=$st")
     }
@@ -1942,6 +2028,20 @@ class RecorderEngine(
 
     private var frameCount = 0L
 
+    // ---------- 画面变动检测（变动片段） ----------
+    private var motionFbo = 0
+    private var motionTexId = 0
+    private var motionPixels: ByteBuffer? = null
+    private var motionPrevBlocks: FloatArray? = null
+    private var motionConsecutive = 0
+    private var lastMotionSampleAt = 0L
+    private var lastMotionFacing = -1
+    @Volatile private var motionResetRequested = false
+    @Volatile private var lastVideoSessionRelUs = -1L
+    @Volatile private var lastVideoSessionWallMs = 0L
+    @Volatile private var motionVideoBaseUs = -1L
+    @Volatile private var motionAudioBaseUs = -1L
+
     private fun onFrameAvailable() {
         if (!framePending) {
             framePending = true
@@ -1965,6 +2065,17 @@ class RecorderEngine(
         frameCount++
         if (frameCount <= 3 || frameCount % 150 == 0L) {
             Log.i(TAG, "frame#$frameCount ts=${st.timestamp} rot=$frameRotDeg cam=${camStreamW}x${camStreamH} encSurf=${encEglSurface != EGL14.EGL_NO_SURFACE} prevSurf=${prevEglSurface != EGL14.EGL_NO_SURFACE}")
+        }
+        val nowMotion = SystemClock.elapsedRealtime()
+        if (motionBuilder != null && recording && segmentActive && !audioOnly && !ending &&
+            lastVideoSessionRelUs >= 0L && nowMotion - lastMotionSampleAt >= MOTION_INTERVAL_MS
+        ) {
+            lastMotionSampleAt = nowMotion
+            try {
+                runMotionDetection(nowMotion)
+            } catch (e: Exception) {
+                if (frameCount < 10) Log.w(TAG, "motion detect err: ${e.message}")
+            }
         }
         val nowSec = System.currentTimeMillis() / 1000
         if (nowSec != lastWmSec) {
@@ -2031,6 +2142,97 @@ class RecorderEngine(
         }
     }
 
+    /** 在 GL 线程按 ~5fps 抓低分辨率画面做帧差检测，输出变动方框（归一化，左上角原点） */
+    private fun runMotionDetection(nowMs: Long) {
+        val fbo = motionFbo
+        val pix = motionPixels ?: return
+        if (fbo == 0) return
+        // 录制刚开始 1.5 秒内相机曝光/白平衡还在稳定，跳过检测，避免开场误报
+        if (lastVideoSessionRelUs < 1_500_000L) {
+            motionPrevBlocks = null
+            motionConsecutive = 0
+            return
+        }
+        val facing = if (facingFront) 1 else 0
+        if (motionResetRequested || lastMotionFacing != facing) {
+            motionResetRequested = false
+            lastMotionFacing = facing
+            motionPrevBlocks = null
+            motionConsecutive = 0
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        GLES20.glViewport(0, 0, MOTION_W, MOTION_H)
+        drawScene(MOTION_W, MOTION_H, mirror = facingFront, withWatermark = false)
+        pix.rewind()
+        GLES20.glReadPixels(0, 0, MOTION_W, MOTION_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pix)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+
+        val bw = MOTION_W / MOTION_GX
+        val bh = MOTION_H / MOTION_GY
+        val blocks = FloatArray(MOTION_GX * MOTION_GY)
+        val rowBytes = MOTION_W * 4
+        val row = ByteArray(rowBytes)
+        for (by in 0 until MOTION_GY) {
+            for (bx in 0 until MOTION_GX) {
+                var sum = 0f
+                for (py in 0 until bh) {
+                    val glRow = MOTION_H - 1 - (by * bh + py)
+                    pix.position(glRow * rowBytes + bx * bw * 4)
+                    pix.get(row, 0, bw * 4)
+                    var i = 0
+                    while (i < bw * 4) {
+                        val r = row[i].toInt() and 0xFF
+                        val g = row[i + 1].toInt() and 0xFF
+                        val b = row[i + 2].toInt() and 0xFF
+                        sum += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+                        i += 4
+                    }
+                }
+                blocks[by * MOTION_GX + bx] = sum / (bw * bh)
+            }
+        }
+        val prev = motionPrevBlocks
+        motionPrevBlocks = blocks
+        if (prev == null) return
+
+        var deltaSum = 0f
+        for (i in blocks.indices) deltaSum += blocks[i] - prev[i]
+        val deltaAvg = deltaSum / blocks.size
+        var changed = 0
+        var minBx = MOTION_GX
+        var maxBx = -1
+        var minBy = MOTION_GY
+        var maxBy = -1
+        val thresh = 0.03f
+        for (by in 0 until MOTION_GY) {
+            for (bx in 0 until MOTION_GX) {
+                val idx = by * MOTION_GX + bx
+                val d = kotlin.math.abs(blocks[idx] - prev[idx] - deltaAvg)
+                if (d > thresh) {
+                    changed++
+                    if (bx < minBx) minBx = bx
+                    if (bx > maxBx) maxBx = bx
+                    if (by < minBy) minBy = by
+                    if (by > maxBy) maxBy = by
+                }
+            }
+        }
+        if (changed >= 14) {
+            motionConsecutive++
+        } else {
+            motionConsecutive = 0
+        }
+        val motion = changed >= 24 || (changed >= 14 && motionConsecutive >= 2)
+        if (motion && changed >= 1) {
+            val l = (minBx - 1).coerceAtLeast(0).toFloat() / MOTION_GX
+            val r = (maxBx + 2).coerceAtMost(MOTION_GX).toFloat() / MOTION_GX
+            val t = (minBy - 1).coerceAtLeast(0).toFloat() / MOTION_GY
+            val b = (maxBy + 2).coerceAtMost(MOTION_GY).toFloat() / MOTION_GY
+            val est = lastVideoSessionRelUs + (nowMs - lastVideoSessionWallMs).coerceAtLeast(0L) * 1000L
+            motionBuilder?.onMotionSample(est, nowMs, true, MotionBox(l, t, r, b))
+        }
+    }
+
     private fun texRotationMatrix(deg: Int): FloatArray {
         val m = FloatArray(16)
         Matrix.setIdentityM(m, 0)
@@ -2067,7 +2269,7 @@ class RecorderEngine(
         return m
     }
 
-    private fun drawScene(viewW: Int, viewH: Int, mirror: Boolean = false) {
+    private fun drawScene(viewW: Int, viewH: Int, mirror: Boolean = false, withWatermark: Boolean = true) {
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -2101,7 +2303,7 @@ class RecorderEngine(
         GLES20.glDisableVertexAttribArray(camPosLoc)
         GLES20.glDisableVertexAttribArray(camTexLoc)
 
-        if (wmTexId != 0) {
+        if (withWatermark && wmTexId != 0) {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glUseProgram(wmProg)
@@ -2231,6 +2433,10 @@ class RecorderEngine(
         } catch (_: Exception) {
         }
         released = true
+        try {
+            motionBuilder?.finishActive()
+        } catch (_: Exception) {
+        }
         synchronized(liveAudioLock) { liveAudioLock.notifyAll() }
         val closeClients: List<LiveVideoClient>
         synchronized(liveVideoLock) {

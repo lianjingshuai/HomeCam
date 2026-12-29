@@ -53,6 +53,7 @@ class FilesActivity : Activity() {
     private lateinit var btnDownload: TextView
     private lateinit var btnRefresh: TextView
     private lateinit var tabVideo: TextView
+    private lateinit var tabMotion: TextView
     private lateinit var tabAudio: TextView
     private val names = ArrayList<String>()
     private val items = ArrayList<JSONObject>()
@@ -82,8 +83,10 @@ class FilesActivity : Activity() {
         btnDownload = findViewById(R.id.btnDownload)
         btnRefresh = findViewById(R.id.btnRefresh)
         tabVideo = findViewById(R.id.tabVideo)
+        tabMotion = findViewById(R.id.tabMotion)
         tabAudio = findViewById(R.id.tabAudio)
         tabVideo.setOnClickListener { switchType("video") }
+        tabMotion.setOnClickListener { switchType("motion") }
         tabAudio.setOnClickListener { switchType("audio") }
         updateTabs()
         val list = findViewById<ListView>(R.id.listFiles)
@@ -175,10 +178,15 @@ class FilesActivity : Activity() {
             }
         }
         style(tabVideo, mediaType == "video")
+        style(tabMotion, mediaType == "motion")
         style(tabAudio, mediaType == "audio")
     }
 
-    private fun typeLabel(): String = if (mediaType == "audio") "音频" else "视频"
+    private fun typeLabel(): String = when (mediaType) {
+        "audio" -> "音频"
+        "motion" -> "变动画面"
+        else -> "视频"
+    }
 
     private fun fileUrl(n: String): String {
         val devQ = if (device.isNotEmpty()) "&device=" + URLEncoder.encode(device, "UTF-8") else ""
@@ -203,8 +211,10 @@ class FilesActivity : Activity() {
         btnSelect.alpha = if (downloadingActive) 0.4f else 1f
         btnRefresh.alpha = if (downloadingActive) 0.4f else 1f
         tabVideo.isEnabled = !downloadingActive
+        tabMotion.isEnabled = !downloadingActive
         tabAudio.isEnabled = !downloadingActive
         tabVideo.alpha = if (downloadingActive) 0.5f else 1f
+        tabMotion.alpha = if (downloadingActive) 0.5f else 1f
         tabAudio.alpha = if (downloadingActive) 0.5f else 1f
     }
 
@@ -233,7 +243,11 @@ class FilesActivity : Activity() {
         val gen = loadGen
         val type = mediaType
         val offset = if (reset) 0 else items.size
-        val typeName = if (type == "audio") "音频" else "视频"
+        val typeName = when (type) {
+            "audio" -> "音频"
+            "motion" -> "变动画面"
+            else -> "视频"
+        }
         txtMsg.text = if (reset) "加载中… $baseUrl" + (if (device.isNotEmpty()) " / $device" else "") else "加载更多…"
         Thread {
             try {

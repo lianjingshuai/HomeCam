@@ -25,7 +25,7 @@ REPO_ROOT = os.path.dirname(PC_DIR)
 DIST_DIR = os.path.join(PC_DIR, "dist")
 BUILD_DIR = os.path.join(PC_DIR, "build")
 FINAL_DIST = os.path.join(REPO_ROOT, "dist")
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 APP_EXE = "HomeCamPC.exe"
 
 

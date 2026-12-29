@@ -351,12 +351,12 @@ class HomeCamApp:
         self.lbl_dev_summary.pack(side="left")
         ttk.Button(dbar, text="刷新", width=7, command=self.refresh_devices).pack(side="right")
         ttk.Button(dbar, text="打开选中手机文件夹", width=18, command=self.open_selected_dir).pack(side="right", padx=(0, 6))
-        cols = ("name", "state", "ip", "videos", "audios", "size", "last", "folder")
+        cols = ("name", "state", "ip", "videos", "audios", "motions", "size", "last", "folder")
         self.tree = ttk.Treeview(dev_card, columns=cols, show="headings", height=10)
         headings = {
-            "name": ("设备名称", 150), "state": ("状态", 60), "ip": ("Tailscale IP", 120),
-            "videos": ("视频", 60), "audios": ("音频", 60), "size": ("占用", 90),
-            "last": ("最后活跃", 100), "folder": ("存储文件夹", 150),
+            "name": ("设备名称", 140), "state": ("状态", 56), "ip": ("Tailscale IP", 116),
+            "videos": ("视频", 52), "audios": ("音频", 52), "motions": ("变动", 52), "size": ("占用", 86),
+            "last": ("最后活跃", 96), "folder": ("存储文件夹", 140),
         }
         for c in cols:
             text, width = headings[c]
@@ -521,6 +521,7 @@ class HomeCamApp:
                 d.get("ip") or "—",
                 d.get("videos", 0),
                 d.get("audios", 0),
+                d.get("motions", 0),
                 fmt_size(size),
                 "在线" if d.get("online") else fmt_time(d.get("lastSeen")),
                 folder,

@@ -43,7 +43,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 DEFAULT_PORT = 8090
 DEFAULT_DEVICE_PORT = 8080
 ONLINE_WINDOW = 90  # 秒：手机注册心跳间隔 15 秒，90 秒内有心跳视为在线
@@ -141,7 +141,9 @@ def kind_of_name(name):
 
 def query_kind(qs):
     kind = (qs.get("type") or ["video"])[0].lower()
-    return "audio" if kind == "audio" else "video"
+    if kind in ("audio", "motion"):
+        return kind
+    return "video"
 
 
 def count_files(d, ext):
@@ -281,6 +283,7 @@ def list_devices(save_dir, registry):
     for folder, item in out.items():
         item["videos"] = count_files(os.path.join(save_dir, folder, "video"), ".mp4")
         item["audios"] = count_files(os.path.join(save_dir, folder, "audio"), ".m4a")
+        item["motions"] = count_files(os.path.join(save_dir, folder, "motion"), ".mp4")
     return sorted(
         out.values(),
         key=lambda x: (0 if x.get("online") else 1, (x.get("name") or x.get("folder")).lower()),
@@ -376,18 +379,19 @@ class HomeCamServer:
                 pass
 
     def kind_dir(self, device, kind="video", create=False):
-        """kind: 'video' -> <device>/video，'audio' -> <device>/audio；device 为空 -> save_dir"""
+        """kind: 'video' -> <device>/video，'audio' -> <device>/audio，'motion' -> <device>/motion；device 为空 -> save_dir"""
         if not device:
             return self.save_dir
         d = safe_device(device)
         if d is None:
             return None
         base = os.path.join(self.save_dir, d)
-        path = os.path.join(base, kind) if kind in ("video", "audio") else base
+        path = os.path.join(base, kind) if kind in ("video", "audio", "motion") else base
         if create:
             try:
                 os.makedirs(os.path.join(base, "video"), exist_ok=True)
                 os.makedirs(os.path.join(base, "audio"), exist_ok=True)
+                os.makedirs(os.path.join(base, "motion"), exist_ok=True)
                 self.migrate_legacy(d)
             except OSError:
                 pass
@@ -702,7 +706,10 @@ class Handler(BaseHTTPRequestHandler):
             if req_dev and dev is None:
                 self._send_text("bad device", 400)
                 return
-        sdir = core.kind_dir(dev, kind_of_name(name), create=True)
+        kind = query_kind(qs) if (qs.get("type") or [""])[0].lower() == "motion" else kind_of_name(name)
+        if kind == "motion" and not name.lower().endswith(".mp4"):
+            kind = kind_of_name(name)
+        sdir = core.kind_dir(dev, kind, create=True)
         if sdir is None:
             self._send_text("bad device", 400)
             return
@@ -753,7 +760,7 @@ class Handler(BaseHTTPRequestHandler):
             if last_err is not None:
                 raise last_err
             core.log("[uploaded] %s  (%.1f MB)  sha256=%s  ->  %s" % (name, got / 1048576.0, digest, sdir))
-            core.append_integrity(dev, kind_of_name(name), name, got, digest)
+            core.append_integrity(dev, kind, name, got, digest)
             self._send_text("OK")
         except Exception as e:
             core.log("[upload error] %s -> %s : %s" % (name, sdir, e))

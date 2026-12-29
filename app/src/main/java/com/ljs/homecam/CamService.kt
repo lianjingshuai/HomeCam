@@ -80,7 +80,7 @@ class CamService : Service() {
         fun hasLocalPending(ctx: Context): Boolean {
             return try {
                 val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-                for (sub in arrayOf("videos", "audio")) {
+                for (sub in arrayOf("videos", "audio", "motion")) {
                     val dir = File(base, sub)
                     val n = dir.listFiles { f ->
                         f.isFile && !f.name.startsWith(".") && (f.name.endsWith(".mp4") || f.name.endsWith(".m4a"))
@@ -97,6 +97,8 @@ class CamService : Service() {
     var videoDir: File? = null
         private set
     var audioDir: File? = null
+        private set
+    var motionDir: File? = null
         private set
     var engine: RecorderEngine? = null
         private set
@@ -123,6 +125,9 @@ class CamService : Service() {
         val adir = File(getExternalFilesDir(null) ?: filesDir, "audio")
         adir.mkdirs()
         audioDir = adir
+        val mdir = File(getExternalFilesDir(null) ?: filesDir, "motion")
+        mdir.mkdirs()
+        motionDir = mdir
         CamState.serviceRunning = true
         CamState.segmentsThisSession = 0
         CamState.pendingUploads = 0
@@ -130,8 +135,8 @@ class CamService : Service() {
         CamState.uploadStatus = ""
         CamState.lastSavedName = ""
         acquireLocks()
-        uploader = Uploader(applicationContext, { listOfNotNull(videoDir, audioDir) }, { }, onIdle = { checkUploadOnlyDone() })
-        server = HomeHttpServer(Prefs.port(applicationContext), { dir }, { adir }, { engine }, applicationContext)
+        uploader = Uploader(applicationContext, { listOfNotNull(videoDir, audioDir, motionDir) }, { }, onIdle = { checkUploadOnlyDone() })
+        server = HomeHttpServer(Prefs.port(applicationContext), { dir }, { adir }, { mdir }, { engine }, applicationContext)
         uploader?.start()
         server?.start()
         registerNetCallback()
@@ -240,11 +245,17 @@ class CamService : Service() {
                 it.mkdirs()
                 audioDir = it
             }
+            val mdir = motionDir ?: File(getExternalFilesDir(null) ?: filesDir, "motion").also {
+                it.mkdirs()
+                motionDir = it
+            }
             val eng = RecorderEngine(
                 applicationContext, dir, adir,
                 onSegmentSaved = { file, durMs -> onSegmentSaved(file, durMs) },
                 onAudioSegmentSaved = { file, durMs, ao -> onAudioSegmentSaved(file, durMs, ao) },
-                audioOnly = audioOnlyMode
+                audioOnly = audioOnlyMode,
+                motionDir = mdir,
+                onMotionClipSaved = { file -> onMotionClipSaved(file) }
             )
             eng.listener = object : RecorderEngine.Listener {
                 override fun onStateChanged() {
@@ -343,7 +354,7 @@ class CamService : Service() {
 
     private fun localPendingCount(): Int {
         var n = 0
-        for (d in listOfNotNull(videoDir, audioDir)) {
+        for (d in listOfNotNull(videoDir, audioDir, motionDir)) {
             n += try {
                 d.listFiles { f ->
                     f.isFile && !f.name.startsWith(".") && (f.name.endsWith(".mp4") || f.name.endsWith(".m4a"))
@@ -374,7 +385,7 @@ class CamService : Service() {
         CamState.lastSavedName = file.name
         Prefs.addStatVideoSegment(applicationContext)
         Prefs.addStatRecordMs(applicationContext, durMs)
-        val deleted = StorageCleanup.enforce(listOfNotNull(videoDir, audioDir), Prefs.minFreeBytes(applicationContext))
+        val deleted = StorageCleanup.enforce(listOfNotNull(videoDir, audioDir, motionDir), Prefs.minFreeBytes(applicationContext))
         if (deleted > 0) {
             CamState.uploadStatus = "存储不足，已删最旧录像 $deleted 个"
         }
@@ -389,10 +400,15 @@ class CamService : Service() {
             CamState.lastSavedName = file.name
             Prefs.addStatRecordMs(applicationContext, durMs)
         }
-        val deleted = StorageCleanup.enforce(listOfNotNull(videoDir, audioDir), Prefs.minFreeBytes(applicationContext))
+        val deleted = StorageCleanup.enforce(listOfNotNull(videoDir, audioDir, motionDir), Prefs.minFreeBytes(applicationContext))
         if (deleted > 0) {
             CamState.uploadStatus = "存储不足，已删最旧录像 $deleted 个"
         }
+        uploader?.kick()
+    }
+
+    /** 变动片段（方框已烧进画面）保存：只触发上传，不计入普通视频/音频统计 */
+    private fun onMotionClipSaved(file: File) {
         uploader?.kick()
     }
 
