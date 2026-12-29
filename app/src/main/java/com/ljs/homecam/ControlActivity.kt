@@ -69,10 +69,12 @@ class ControlActivity : Activity() {
         val audioSeg: Long = 0L,
         val pendingVideo: Int = 0,
         val pendingAudio: Int = 0,
+        val pendingMotion: Int = 0,
         val uploading: Int = 0,
         val uploadBps: Long = 0L,
         val uploadedVideo: Long = 0L,
         val uploadedAudio: Long = 0L,
+        val uploadedMotion: Long = 0L,
         val cameraFront: Boolean = false,
         val batteryPct: Int = -1,
         val charging: Boolean = false,
@@ -273,7 +275,7 @@ class ControlActivity : Activity() {
         }
         val pMs = pendingSegMs(now)
         val cumSec = (Prefs.statRecordMs(this) + pMs) / 1000
-        val (lv, la) = localCounts()
+        val (lv, la, lm) = localCounts()
         val bat = localBattery()
         return PhoneStatus(
             ok = true,
@@ -285,10 +287,12 @@ class ControlActivity : Activity() {
             audioSeg = Prefs.statAudioSegments(this),
             pendingVideo = lv,
             pendingAudio = la,
+            pendingMotion = lm,
             uploading = CamState.uploadingCount,
             uploadBps = CamState.uploadBps,
             uploadedVideo = Prefs.statUploadedVideo(this),
             uploadedAudio = Prefs.statUploadedAudio(this),
+            uploadedMotion = Prefs.statUploadedMotion(this),
             cameraFront = selfCameraFront(),
             batteryPct = bat.pct,
             charging = bat.charging,
@@ -307,11 +311,12 @@ class ControlActivity : Activity() {
         return if (st > 0) (now - st).coerceAtLeast(0) else 0L
     }
 
-    /** 本地待上传文件数：视频 mp4 与纯音频 m4a 分开数 */
-    private fun localCounts(): Pair<Int, Int> {
+    /** 本地待上传文件数：视频 mp4、纯音频 m4a、变动画面 mp4 分别统计 */
+    private fun localCounts(): Triple<Int, Int, Int> {
         val base = getExternalFilesDir(null) ?: filesDir
         val vdir = CamService.instance?.videoDir ?: File(base, "videos")
         val adir = CamService.instance?.audioDir ?: File(base, "audio")
+        val mdir = CamService.instance?.motionDir ?: File(base, "motion")
         val v = try {
             vdir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") && !f.name.startsWith(".") }?.size ?: 0
         } catch (_: Exception) {
@@ -322,7 +327,12 @@ class ControlActivity : Activity() {
         } catch (_: Exception) {
             0
         }
-        return Pair(v, a)
+        val m = try {
+            mdir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") && !f.name.startsWith(".") }?.size ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        return Triple(v, a, m)
     }
 
     // ---------- 其他手机状态 ----------
@@ -373,10 +383,12 @@ class ControlActivity : Activity() {
                 audioSeg = j.optLong("audioSegments", 0L),
                 pendingVideo = j.optInt("pendingVideo", 0),
                 pendingAudio = j.optInt("pendingAudio", 0),
+                pendingMotion = j.optInt("pendingMotion", 0),
                 uploading = j.optInt("uploadingCount", 0),
                 uploadBps = j.optLong("uploadBps", 0L),
                 uploadedVideo = j.optLong("uploadedVideo", 0L),
                 uploadedAudio = j.optLong("uploadedAudio", 0L),
+                uploadedMotion = j.optLong("uploadedMotion", 0L),
                 cameraFront = j.optString("camera", "back") == "front",
                 batteryPct = j.optInt("battery", -1),
                 charging = j.optBoolean("charging", false),
@@ -420,7 +432,7 @@ class ControlActivity : Activity() {
                 if (raw != null) {
                     devicesOnline = true
                     devices = Devices.withSelf(this, Devices.parse(raw, Prefs.deviceId(this)))
-                    if (!Prefs.statsCloudBackfilled(this)) backfillCloudStatsIfNeeded()
+                    if (!Prefs.statsCloudBackfilled(this) || !Prefs.statsMotionBackfilled(this)) backfillCloudStatsIfNeeded()
                 } else {
                     // 电脑端连不上：不显示上次缓存的手机列表，只保留本机，避免误以为还连着
                     devicesOnline = false
@@ -812,10 +824,10 @@ class ControlActivity : Activity() {
                 HomeHttpServer.fmtDuration(live.cumSec),
                 "${live.videoSeg} 段",
                 "${live.audioSeg} 段",
-                "视频 ${live.pendingVideo} · 音频 ${live.pendingAudio}",
+                "视频${live.pendingVideo}·音频${live.pendingAudio}·变动${live.pendingMotion}",
                 "${live.uploading} 个",
                 fmtRate(live.uploadBps),
-                "视频 ${live.uploadedVideo} · 音频 ${live.uploadedAudio}"
+                "视频${live.uploadedVideo}·音频${live.uploadedAudio}·变动${live.uploadedMotion}"
             )
         } else {
             vals = List(8) { "—" }
@@ -1437,18 +1449,26 @@ class ControlActivity : Activity() {
         }
     }
 
-    /** 首次配置电脑端后一次性从云端回填视频+音频数量（取电脑端 video/audio 列表的 X-Total-Count） */
+    /** 首次配置电脑端后一次性从云端回填视频/音频/变动画面数量（取电脑端对应列表的 X-Total-Count） */
     private fun backfillCloudStatsIfNeeded() {
-        if (Prefs.statsCloudBackfilled(this)) return
+        val needBase = !Prefs.statsCloudBackfilled(this)
+        val needMotion = !Prefs.statsMotionBackfilled(this)
+        if (!needBase && !needMotion) return
         if (Prefs.pcUrl(this).isEmpty()) return
         Thread({
             try {
                 val folder = Prefs.uploadFolder(this)
-                val cloudV = fetchCloudCount(folder, "video")
-                val cloudA = fetchCloudCount(folder, "audio")
-                if (cloudV >= 0 && cloudA >= 0) {
-                    val (lv, la) = localCounts()
-                    Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lv.toLong(), la.toLong())
+                if (needBase) {
+                    val cloudV = fetchCloudCount(folder, "video")
+                    val cloudA = fetchCloudCount(folder, "audio")
+                    if (cloudV >= 0 && cloudA >= 0) {
+                        val (lv, la, _) = localCounts()
+                        Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lv.toLong(), la.toLong())
+                    }
+                }
+                if (needMotion) {
+                    val cloudM = fetchCloudCount(folder, "motion")
+                    if (cloudM >= 0) Prefs.backfillMotionFromCloud(this, cloudM)
                 }
             } catch (_: Exception) {
             }

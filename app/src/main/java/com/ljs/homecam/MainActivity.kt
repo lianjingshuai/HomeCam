@@ -373,20 +373,33 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** 老版本升级或重装后一次性从云端回填视频+音频数量（取电脑端 video/audio 列表的 X-Total-Count）；连不上则下次启动再试 */
+    /** 老版本升级或重装后一次性从云端回填视频/音频/变动画面数量（取电脑端对应列表的 X-Total-Count）；连不上则下次启动再试 */
     private fun backfillCloudStatsIfNeeded() {
-        if (Prefs.statsCloudBackfilled(this)) return
+        val needBase = !Prefs.statsCloudBackfilled(this)
+        val needMotion = !Prefs.statsMotionBackfilled(this)
+        if (!needBase && !needMotion) return
         if (Prefs.pcUrl(this).isEmpty()) return
         Thread({
             try {
                 val folder = Prefs.uploadFolder(this)
-                val cloudV = fetchCloudCount(folder, "video")
-                val cloudA = fetchCloudCount(folder, "audio")
-                if (cloudV >= 0 && cloudA >= 0) {
-                    val (lv, la) = localCounts()
-                    Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lv.toLong(), la.toLong())
-                    runOnUiThread { refreshUi() }
+                var refreshed = false
+                if (needBase) {
+                    val cloudV = fetchCloudCount(folder, "video")
+                    val cloudA = fetchCloudCount(folder, "audio")
+                    if (cloudV >= 0 && cloudA >= 0) {
+                        val (lv, la) = localCounts()
+                        Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lv.toLong(), la.toLong())
+                        refreshed = true
+                    }
                 }
+                if (needMotion) {
+                    val cloudM = fetchCloudCount(folder, "motion")
+                    if (cloudM >= 0) {
+                        Prefs.backfillMotionFromCloud(this, cloudM)
+                        refreshed = true
+                    }
+                }
+                if (refreshed) runOnUiThread { if (!isFinishing) refreshUi() }
             } catch (_: Exception) {
             }
         }, "hc-stats-backfill").start()

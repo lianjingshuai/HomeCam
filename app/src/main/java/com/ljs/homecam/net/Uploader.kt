@@ -251,7 +251,9 @@ class Uploader(
                             }
                             cooldownUntil.remove(f.name)
                             synchronized(CamState) { CamState.uploadedCount++ }
-                            if (!f.name.contains("_motion")) {
+                            if (f.name.contains("_motion")) {
+                                Prefs.addStatUploadedMotion(ctx)
+                            } else {
                                 Prefs.addStatUploaded(ctx, f.name.endsWith(".m4a"))
                             }
                             CamState.pendingUploads = listPending().size

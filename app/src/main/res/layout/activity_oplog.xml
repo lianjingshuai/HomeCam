@@ -7,7 +7,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="48dp"
         android:background="#FFFFFF"
         android:elevation="2dp"
         android:gravity="center_vertical"
@@ -17,14 +17,14 @@
 
         <TextView
             android:id="@+id/btnOpBack"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:text="‹"
             android:textColor="#1A1C1E"
-            android:textSize="30sp" />
+            android:textSize="27sp" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -32,7 +32,7 @@
             android:layout_marginStart="2dp"
             android:text="操作记录"
             android:textColor="#1A1C1E"
-            android:textSize="17sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
@@ -45,19 +45,19 @@
             android:singleLine="true"
             android:text=""
             android:textColor="#8A8F98"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
 
         <TextView
             android:id="@+id/btnOpRefresh"
-            android:layout_width="58dp"
-            android:layout_height="32dp"
+            android:layout_width="54dp"
+            android:layout_height="28dp"
             android:background="@drawable/bg_btn_light"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:text="刷新"
             android:textColor="#1A1C1E"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <TextView
@@ -65,29 +65,26 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:lineSpacingExtra="2dp"
-        android:paddingStart="14dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="4dp"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="2dp"
         android:text="加载中…"
         android:textColor="#8A8F98"
-        android:textSize="12sp" />
+        android:textSize="11.5sp" />
 
-    <ScrollView
+    <ListView
+        android:id="@+id/opListContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="3dp"
         android:overScrollMode="never"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/opListContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="12dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="12dp"
-            android:paddingBottom="24dp" />
-    </ScrollView>
+        android:paddingStart="10dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="16dp"
+        android:scrollbars="none" />
 </LinearLayout>

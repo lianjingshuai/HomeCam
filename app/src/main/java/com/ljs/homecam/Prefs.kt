@@ -156,6 +156,8 @@ object Prefs {
 
     fun statUploadedAudio(c: Context): Long = sp(c).getLong("stat_up_audio", 0L)
 
+    fun statUploadedMotion(c: Context): Long = sp(c).getLong("stat_up_motion", 0L)
+
     /** 录制时长（每个逻辑分钟只算一次：视频模式看在 mp4 保存、仅音频模式看在 m4a 保存） */
     @Synchronized
     fun addStatRecordMs(c: Context, durMs: Long) {
@@ -183,8 +185,25 @@ object Prefs {
         }
     }
 
+    @Synchronized
+    fun addStatUploadedMotion(c: Context) {
+        sp(c).edit().putLong("stat_up_motion", statUploadedMotion(c) + 1).apply()
+    }
+
     /** 老版本/重装后一次性从云端回填视频+音频数量（已回填过返回 true） */
     fun statsCloudBackfilled(c: Context): Boolean = sp(c).getBoolean("stats_cloud_backfilled", false)
+
+    /** 变动画面上传数量是否已从云端回填过 */
+    fun statsMotionBackfilled(c: Context): Boolean = sp(c).getBoolean("stats_motion_backfilled", false)
+
+    @Synchronized
+    fun backfillMotionFromCloud(c: Context, cloudMotion: Long) {
+        val cur = maxOf(statUploadedMotion(c), cloudMotion.coerceAtLeast(0))
+        sp(c).edit()
+            .putLong("stat_up_motion", cur)
+            .putBoolean("stats_motion_backfilled", true)
+            .apply()
+    }
 
     @Synchronized
     fun backfillStatsFromCloud(c: Context, cloudVideo: Long, cloudAudio: Long, localVideo: Long, localAudio: Long) {

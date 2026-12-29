@@ -74,8 +74,6 @@ class MotionClipBuilder(
         private val videoBaseRelUs: Long,
         private val rawFile: File
     ) {
-        private var audioBaseRelUs = Long.MIN_VALUE
-
         fun writeVideo(relUs: Long, flags: Int, data: ByteArray, isKey: Boolean) {
             val pts = (relUs - videoBaseRelUs).coerceAtLeast(0L)
             val bi = MediaCodec.BufferInfo()
@@ -91,8 +89,8 @@ class MotionClipBuilder(
 
         fun writeAudio(relUs: Long, flags: Int, data: ByteArray) {
             if (aTrack < 0) return
-            if (audioBaseRelUs == Long.MIN_VALUE) audioBaseRelUs = relUs
-            val pts = (relUs - audioBaseRelUs).coerceAtLeast(0L)
+            // 音频与视频共用同一个时间基准（片段起点关键帧），避免切分后音轨从当前到达点重新归零造成音画偏移
+            val pts = (relUs - videoBaseRelUs).coerceAtLeast(0L)
             val bi = MediaCodec.BufferInfo()
             bi.set(0, data.size, pts, flags and 0)
             try {
@@ -133,6 +131,8 @@ class MotionClipBuilder(
     private var eventRawFile: File? = null
     private var eventVideoStartRelUs = 0L
     private var eventLastMotionRelUs = 0L
+    /** 当前已到达视频样本的最新时间戳；音频输出常超前于视频，超前部分先暂存等视频追上再写，保证切分点音画对齐 */
+    private var videoFrontRelUs = 0L
     private var eventTimeline = ArrayList<MotionBoxPoint>()
     private var eventBox: MotionBox? = null
 
@@ -186,6 +186,7 @@ class MotionClipBuilder(
 
     @Synchronized
     fun onVideoSample(relUs: Long, flags: Int, data: ByteArray, isKey: Boolean) {
+        videoFrontRelUs = relUs
         val s = Sample(relUs, data, flags, isKey)
         videoRing.addLast(s)
         trimRingsLocked()
@@ -193,7 +194,8 @@ class MotionClipBuilder(
             // 持续变动达到最长时长：在关键帧处收尾当前片段并立即用该关键帧开启下一段，首尾相接不重合
             if (isKey && relUs - eventVideoStartRelUs >= MAX_CLIP_MS * 1000L &&
                 relUs - eventLastMotionRelUs <= CONTINUE_MOTION_WINDOW_US) {
-                flushPendingLocked()
+                // 先把不晚于切分点 S 的样本写入旧片段；超前的音频留在 pending 里归到新片段
+                flushPendingLocked(relUs)
                 rotateEventLocked(relUs)
             }
             pending.add(PendingSample(relUs, true, data, flags, isKey))
@@ -222,18 +224,19 @@ class MotionClipBuilder(
     }
 
     /**
-     * 只写入「最后一次变动 + POST_MS（3 秒）」以内的实时样本；
-     * 之后的样本先暂存在 pending 里（最多 6 秒），如果期间又有变动则一并写入继续同一片段，
-     * 如果没有变动到 END_GAP_MS（9 秒）结束事件，则丢弃 pending，片段正好截止到最后一次变动后 3 秒。
+     * 只写入「最后一次变动 + POST_MS（3 秒）」以内、且时间戳不晚于 [maxRelUs]（默认当前视频前沿）的样本；
+     * 超前的音频和等待 9 秒期间的尾部样本先暂存在 pending 里（有硬上限），
+     * 期间又有变动则一并写入继续同一片段，没有变动到 END_GAP_MS 结束事件时丢弃 pending，
+     * 片段正好截止到最后一次变动后 3 秒。
      */
-    private fun flushPendingLocked() {
+    private fun flushPendingLocked(maxRelUs: Long = videoFrontRelUs) {
         val w = writer
         if (w == null) {
             pending.clear()
             return
         }
         if (pending.isEmpty()) return
-        val cutoff = eventLastMotionRelUs + POST_MS * 1000L
+        val cutoff = minOf(eventLastMotionRelUs + POST_MS * 1000L, maxRelUs)
         val ready = ArrayList<PendingSample>()
         val it = pending.iterator()
         while (it.hasNext()) {
@@ -348,9 +351,17 @@ class MotionClipBuilder(
         if (!openEventWriterLocked(startRelUs, clipStartWall)) return
         val ew = writer ?: return
         for (s in preVideo) ew.writeVideo(s.relUs, s.flags, s.data, s.key)
+        videoFrontRelUs = preVideo.last().relUs
+        val cutoff = eventLastMotionRelUs + POST_MS * 1000L
         for (s in audioRing) {
-            if (s.relUs >= startRelUs) ew.writeAudio(s.relUs, s.flags, s.data)
+            if (s.relUs < startRelUs) continue
+            if (s.relUs <= videoFrontRelUs && s.relUs <= cutoff) {
+                ew.writeAudio(s.relUs, s.flags, s.data)
+            } else {
+                pending.add(PendingSample(s.relUs, false, s.data, s.flags, false))
+            }
         }
+        flushPendingLocked()
         Log.i(TAG, "motion event start clipStartRel=${startRelUs / 1000L}ms pre=${preVideo.size}v final=$eventFinalName")
     }
 
@@ -394,7 +405,7 @@ class MotionClipBuilder(
     private fun rotateEventLocked(newStartRelUs: Long) {
         val old = writer ?: return
         writer = null
-        pending.clear()
+        // 不 clear pending：晚于切分点的超前音频留在其中，随后写入新片段并对齐到同一个时间基准
         val oldRaw = old.close()
         val oldName = eventFinalName
         eventFinalName = ""
@@ -422,8 +433,9 @@ class MotionClipBuilder(
 
     private fun finishEventLocked() {
         val ew = writer ?: return
+        // 先把「最后变动 + 3 秒」以内且不晚于视频前沿的待写样本写入（避免片段被强制收尾时音轨比画面长出尾巴）
+        flushPendingLocked(videoFrontRelUs)
         writer = null
-        // 只保留最后变动后 3 秒内的样本；等待 9 秒期间暂存的尾部样本直接丢弃
         pending.clear()
         val raw = ew.close()
         val finalName = eventFinalName
