@@ -47,6 +47,11 @@
             android:screenOrientation="portrait" />
 
         <activity
+            android:name=".OperationLogActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".viewer.LiveActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

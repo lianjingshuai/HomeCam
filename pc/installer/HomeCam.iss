@@ -1,7 +1,7 @@
 ; HomeCam 记录仪电脑端 安装包脚本（Inno Setup 6）
 ; 编译：ISCC.exe pc\installer\HomeCam.iss
 #define MyAppName "HomeCam 记录仪电脑端"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.2"
 #define MyAppPublisher "HomeCam"
 #define MyAppURL "https://gitee.com/lianjingshuai/HomeCam"
 #define MyAppExeName "HomeCamPC.exe"
@@ -32,7 +32,7 @@ WizardStyle=modern
 AppMutex=Local\HomeCamPCClient
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=1.1.1.0
+VersionInfoVersion=1.1.2.0
 VersionInfoDescription=HomeCam 记录仪电脑端 安装包
 VersionInfoProductName=HomeCam
 VersionInfoProductVersion={#MyAppVersion}

@@ -17,11 +17,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'HomeCam'),
             StringStruct('FileDescription', 'HomeCam 记录仪电脑端'),
-            StringStruct('FileVersion', '1.1.1'),
+            StringStruct('FileVersion', '1.1.2'),
             StringStruct('InternalName', 'HomeCamPC'),
             StringStruct('OriginalFilename', 'HomeCamPC.exe'),
             StringStruct('ProductName', 'HomeCam'),
-            StringStruct('ProductVersion', '1.1.1')
+            StringStruct('ProductVersion', '1.1.2')
           ]
         )
       ]

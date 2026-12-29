@@ -133,6 +133,10 @@ object Prefs {
     fun cameraFront(c: Context): Boolean = sp(c).getBoolean("camera_front", false)
     fun setCameraFront(c: Context, front: Boolean) = sp(c).edit().putBoolean("camera_front", front).apply()
 
+    /** 待上报到电脑端的操作记录队列（JSON 数组字符串；电脑端暂时连不上时保留重试） */
+    fun opLogPending(c: Context): String = sp(c).getString("oplog_pending", "[]") ?: "[]"
+    fun setOpLogPending(c: Context, json: String) = sp(c).edit().putString("oplog_pending", json).apply()
+
     /** 查看端播放实时/历史音频时是否开启人声增强（自动放大 + 降噪），只影响播放不改存档 */
     fun voiceEnhance(c: Context): Boolean = sp(c).getBoolean("voice_enhance", true)
     fun setVoiceEnhance(c: Context, on: Boolean) = sp(c).edit().putBoolean("voice_enhance", on).apply()

@@ -350,6 +350,7 @@ class HomeCamApp:
         self.lbl_dev_summary = ttk.Label(dbar, text="共 0 台手机")
         self.lbl_dev_summary.pack(side="left")
         ttk.Button(dbar, text="刷新", width=7, command=self.refresh_devices).pack(side="right")
+        ttk.Button(dbar, text="操作记录", width=9, command=self.open_operations).pack(side="right", padx=(0, 6))
         ttk.Button(dbar, text="打开选中手机文件夹", width=18, command=self.open_selected_dir).pack(side="right", padx=(0, 6))
         cols = ("name", "state", "ip", "videos", "audios", "motions", "size", "last", "folder")
         self.tree = ttk.Treeview(dev_card, columns=cols, show="headings", height=10)
@@ -579,6 +580,52 @@ class HomeCamApp:
                 subprocess.Popen(["xdg-open", path])
         except Exception as e:
             messagebox.showerror(APP_TITLE, "无法打开文件夹：%s" % e)
+
+    # ---------- 操作记录（统一查看所有手机的操作） ----------
+
+    def open_operations(self):
+        top = tk.Toplevel(self.root)
+        top.title("操作记录 - " + APP_TITLE)
+        top.geometry("820x500")
+        try:
+            top.transient(self.root)
+        except Exception:
+            pass
+        bar = ttk.Frame(top, padding=(12, 10, 12, 6))
+        bar.pack(fill="x")
+        self._op_count_lbl = ttk.Label(bar, text="加载中…", foreground="#666666")
+        self._op_count_lbl.pack(side="left")
+        ttk.Button(bar, text="刷新", width=7, command=lambda: load_ops()).pack(side="right")
+        frame = ttk.Frame(top, padding=(12, 0, 12, 12))
+        frame.pack(fill="both", expand=True)
+        cols = ("time", "actor", "target", "action")
+        tree = ttk.Treeview(frame, columns=cols, show="headings")
+        for c, (txt, w) in {"time": ("时间", 150), "actor": ("操作者", 130), "target": ("目标手机", 120), "action": ("操作", 340)}.items():
+            tree.heading(c, text=txt)
+            tree.column(c, width=w, anchor="w", stretch=(c == "action"))
+        ys = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=ys.set)
+        tree.pack(side="left", fill="both", expand=True)
+        ys.pack(side="right", fill="y")
+
+        def load_ops():
+            core = self.server
+            try:
+                items, total = core.read_operations(300, 0) if core is not None else ([], 0)
+            except Exception:
+                items, total = [], 0
+            for iid in tree.get_children():
+                tree.delete(iid)
+            for it in items:
+                t = it.get("time") or ""
+                actor = it.get("actor") or ""
+                target = it.get("target") or ""
+                action = it.get("action") or ""
+                detail = it.get("detail") or ""
+                tree.insert("", "end", values=(t, actor, target, action + (("（%s）" % detail) if detail else "")))
+            self._op_count_lbl.config(text="共 %d 条（最新在前）" % total if total else "暂无操作记录")
+
+        load_ops()
 
     # ---------- 设置 ----------
 

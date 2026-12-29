@@ -43,7 +43,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 DEFAULT_PORT = 8090
 DEFAULT_DEVICE_PORT = 8080
 ONLINE_WINDOW = 90  # 秒：手机注册心跳间隔 15 秒，90 秒内有心跳视为在线
@@ -305,13 +305,78 @@ class HomeCamServer:
         self.registry = DeviceRegistry(self.data_dir)
         self.log_path = os.path.join(self.data_dir, "server.log")
         self.integrity_path = os.path.join(self.data_dir, "integrity.jsonl")
+        self.oplog_path = os.path.join(self.data_dir, "operations.jsonl")
         self._log_lock = threading.Lock()
         self._integrity_lock = threading.Lock()
+        self._oplog_lock = threading.Lock()
         self._log_cb = log_cb
         self.httpd = None
         self.thread = None
         self.started_at = 0
         self.stopping = False
+
+    # ---------- 操作记录（统一记录哪台手机对哪台手机做了什么） ----------
+
+    def append_operation(self, actor, actor_id, target, target_id, action, detail="", ts=None):
+        now_ms = int(time.time() * 1000)
+        try:
+            ts_ms = int(float(ts)) if ts not in (None, "") else now_ms
+        except (TypeError, ValueError):
+            ts_ms = now_ms
+        # 客户端时钟明显异常时用服务器时间兜底（允许几小时误差）
+        if ts_ms < 1_000_000_000_000 or ts_ms > now_ms + 6 * 3600 * 1000:
+            ts_ms = now_ms
+        rec = {
+            "ts": ts_ms,
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_ms / 1000.0)),
+            "actor": (actor or "").strip()[:60] or "未知设备",
+            "actorId": (actor_id or "").strip()[:40],
+            "target": (target or "").strip()[:60],
+            "targetId": (target_id or "").strip()[:60],
+            "action": (action or "").strip()[:120],
+            "detail": (detail or "").strip()[:200],
+        }
+        try:
+            with self._oplog_lock:
+                if os.path.exists(self.oplog_path) and os.path.getsize(self.oplog_path) > 5 * 1024 * 1024:
+                    try:
+                        os.replace(self.oplog_path, self.oplog_path + ".old")
+                    except OSError:
+                        pass
+                with open(self.oplog_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except OSError as e:
+            self.log("[oplog error] %s" % e)
+            return None
+        self.log("[oplog] %s -> %s : %s" % (rec["actor"], rec["target"] or "-", rec["action"]))
+        return rec
+
+    def read_operations(self, limit=200, offset=0):
+        try:
+            with self._oplog_lock:
+                if not os.path.exists(self.oplog_path):
+                    return [], 0
+                with open(self.oplog_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+        except OSError:
+            return [], 0
+        records = []
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                continue
+        total = len(records)
+        try:
+            offset = max(0, int(offset))
+            limit = max(0, int(limit))
+        except (TypeError, ValueError):
+            offset, limit = 0, 200
+        page = records[offset:offset + limit] if limit > 0 else records[offset:]
+        return page, total
 
     # ---------- 日志 / 完整性清单 ----------
 
@@ -523,6 +588,32 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_register(qs)
         elif path == "/devices":
             self._send_json(self.core.devices())
+        elif path == "/oplog":
+            actor = (qs.get("actor") or [""])[0]
+            action = (qs.get("action") or [""])[0]
+            if not actor.strip() or not action.strip():
+                self._send_text("bad oplog", 400)
+                return
+            rec = self.core.append_operation(
+                actor, (qs.get("actorId") or [""])[0],
+                (qs.get("target") or [""])[0], (qs.get("targetId") or [""])[0],
+                action, (qs.get("detail") or [""])[0], (qs.get("ts") or [""])[0],
+            )
+            if rec is None:
+                self._send_text("oplog write error", 500)
+                return
+            self._send_json({"ok": True, "operation": rec})
+        elif path == "/operations":
+            try:
+                limit = max(1, min(1000, int((qs.get("limit") or ["200"])[0])))
+            except ValueError:
+                limit = 200
+            try:
+                offset = max(0, int((qs.get("offset") or ["0"])[0]))
+            except ValueError:
+                offset = 0
+            items, total = self.core.read_operations(limit, offset)
+            self._send_json({"ok": True, "total": total, "items": items})
         elif path == "/files":
             kind = query_kind(qs)
             d = self.core.kind_dir(dev, kind, create=True)

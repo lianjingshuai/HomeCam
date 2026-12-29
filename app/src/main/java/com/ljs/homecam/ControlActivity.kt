@@ -156,6 +156,10 @@ class ControlActivity : Activity() {
             lastRemotePollAt = 0L
             refreshDevices(true)
         }
+        findViewById<TextView>(R.id.btnOpLog).setOnClickListener {
+            OpLog.flush(this)
+            startActivity(Intent(this, OperationLogActivity::class.java))
+        }
 
         // 不显示缓存列表：未连上电脑端前只显示本机，连上后再补全其他手机
         devices = Devices.withSelf(this, emptyList())
@@ -168,6 +172,7 @@ class ControlActivity : Activity() {
         ui.removeCallbacks(tick)
         ui.post(tick)
         lastRemotePollAt = 0L
+        OpLog.flush(this)
         refreshDevices(false)
     }
 
@@ -966,6 +971,7 @@ class ControlActivity : Activity() {
             }
             confirmAction("确定对「${dev.name}」执行「$label」吗？") {
                 onVideoButton()
+                OpLog.log(this@ControlActivity, dev.folder, dev.name, label)
             }
             return
         }
@@ -1001,6 +1007,7 @@ class ControlActivity : Activity() {
             }
             confirmAction("确定对「${dev.name}」执行「$label」吗？") {
                 onAudioButton()
+                OpLog.log(this@ControlActivity, dev.folder, dev.name, label)
             }
             return
         }
@@ -1041,6 +1048,7 @@ class ControlActivity : Activity() {
                         Prefs.setCameraFront(this, front)
                         CamState.cameraLabel = if (front) "前置摄像头" else "后置摄像头"
                     }
+                    OpLog.log(this@ControlActivity, dev.folder, dev.name, label)
                     val selfDev = devices.firstOrNull { it.isSelf }
                     if (selfDev != null) {
                         statusMap[selfDev.folder] = buildSelfStatus()
@@ -1076,6 +1084,7 @@ class ControlActivity : Activity() {
                 "已切换为${label}画质，下次视频录制起生效"
             }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            OpLog.log(this, dev.folder, dev.name, "切换画质为$label")
             val selfDev = devices.firstOrNull { it.isSelf }
             if (selfDev != null) {
                 statusMap[selfDev.folder] = buildSelfStatus()
@@ -1123,6 +1132,7 @@ class ControlActivity : Activity() {
                 if (isFinishing) return@runOnUiThread
                 if (ok) {
                     Toast.makeText(this, "已发送：$label", Toast.LENGTH_SHORT).show()
+                    OpLog.log(this@ControlActivity, dev.folder, dev.name, label)
                     // 立刻并稍后再拉一次状态，让按钮/数据及时反映执行结果
                     lastRemotePollAt = 0L
                     ui.postDelayed({ lastRemotePollAt = 0L }, 800)
@@ -1150,6 +1160,7 @@ class ControlActivity : Activity() {
 
     private fun openLive(dev: Devices.Dev) {
         if (!canView(dev, "实时画面")) return
+        OpLog.log(this, dev.folder, dev.name, "查看实时画面")
         startActivity(
             Intent(this, LiveActivity::class.java)
                 .putExtra("base", dev.camUrl)
@@ -1159,6 +1170,7 @@ class ControlActivity : Activity() {
 
     private fun openLiveAudio(dev: Devices.Dev) {
         if (!canView(dev, "实时音频")) return
+        OpLog.log(this, dev.folder, dev.name, "查看实时音频")
         startActivity(
             Intent(this, AudioActivity::class.java)
                 .putExtra("base", dev.camUrl)
@@ -1168,6 +1180,7 @@ class ControlActivity : Activity() {
 
     private fun openLocalCache(dev: Devices.Dev) {
         if (!canView(dev, "本地缓存")) return
+        OpLog.log(this, dev.folder, dev.name, "查看本地缓存")
         startActivity(
             Intent(this, FilesActivity::class.java)
                 .putExtra("base", dev.camUrl)
@@ -1182,6 +1195,7 @@ class ControlActivity : Activity() {
             showSettingsDialog()
             return
         }
+        OpLog.log(this, dev.folder, dev.name, "查看云端缓存")
         startActivity(
             Intent(this, FilesActivity::class.java)
                 .putExtra("base", pc)
