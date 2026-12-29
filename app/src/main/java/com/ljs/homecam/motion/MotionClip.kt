@@ -355,7 +355,7 @@ class MotionClipBuilder(
                     Log.w(TAG, "motion transcode err: ${e.message}")
                     false
                 }
-                if (ok && outTmp.exists() && outTmp.length() > 1024) {
+                if (ok && outTmp.exists() && outTmp.length() > 1024 && isValidMp4(outTmp)) {
                     val dst = File(motionDir, finalName)
                     if (dst.exists()) dst.delete()
                     if (outTmp.renameTo(dst)) {
@@ -397,6 +397,39 @@ class MotionClipBuilder(
             } catch (e: Exception) {
                 Log.w(TAG, "motion finalize err: ${e.message}")
             }
+        }
+    }
+
+    /** 检查 MP4 顶层 box 里是否有 moov 索引（没有 moov 的文件无法播放/拖动） */
+    private fun isValidMp4(f: File): Boolean {
+        return try {
+            java.io.RandomAccessFile(f, "r").use { raf ->
+                val len = raf.length()
+                var pos = 0L
+                val head = ByteArray(16)
+                while (pos + 8 <= len) {
+                    raf.seek(pos)
+                    raf.readFully(head, 0, 8)
+                    var size = ((head[0].toLong() and 0xFF) shl 24) or
+                            ((head[1].toLong() and 0xFF) shl 16) or
+                            ((head[2].toLong() and 0xFF) shl 8) or
+                            (head[3].toLong() and 0xFF)
+                    val typ = String(head, 4, 4, Charsets.ISO_8859_1)
+                    if (typ == "moov") return true
+                    if (size == 1L) {
+                        raf.readFully(head, 8, 8)
+                        size = 0L
+                        for (i in 8 until 16) size = (size shl 8) or (head[i].toLong() and 0xFF)
+                    } else if (size == 0L) {
+                        return false
+                    }
+                    if (size < 8) return false
+                    pos += size
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -472,6 +505,8 @@ object MotionClipTranscoder {
                     extA.advance()
                 }
             }
+
+            if (audioSamples.isEmpty()) aFmt = null
 
             extV = MediaExtractor()
             extV.setDataSource(raw.absolutePath)
@@ -666,7 +701,7 @@ object MotionClipTranscoder {
                     if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!endOfStream) break
                         idle++
-                        if (idle > 300) break
+                        if (idle > 1000) break
                         continue
                     }
                     if (oi < 0) {
@@ -800,24 +835,26 @@ object MotionClipTranscoder {
                 drainEncoder(false)
             }
 
-            // 音频样本按剩余全部写入
-            startMuxerIfReady()
-            writeAudio(Long.MAX_VALUE, true)
+            // 先收完编码器视频（期间按时间顺序穿插写音频），最后再写剩余音频，保证音视频样本按时间顺序写入
+            // （Android 8.1 等老系统的 MediaMuxer 对乱序写入会 stop 失败，导致没有 moov 索引无法播放）
             try {
                 enc.signalEndOfInputStream()
             } catch (e: Exception) {
                 Log.w(TAG, "tx signalEOS err: ${e.message}")
             }
             drainEncoder(true)
+            writeAudio(Long.MAX_VALUE, true)
+            var stoppedOk = false
             if (muxerStarted) {
                 try {
                     mux.stop()
+                    stoppedOk = true
                 } catch (e: Exception) {
                     Log.w(TAG, "tx mux stop err: ${e.message}")
                 }
                 muxerStarted = false
             }
-            return out.exists() && out.length() > 1024
+            return stoppedOk && out.exists() && out.length() > 1024
         } catch (e: Exception) {
             Log.w(TAG, "transcode error: ${e.message}")
             return false
