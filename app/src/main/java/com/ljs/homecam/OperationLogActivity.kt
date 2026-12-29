@@ -23,15 +23,15 @@ class OperationLogActivity : Activity() {
     companion object {
         /** 前 10 台操作手机固定配色；超过 10 台按黄金角在色相环生成颜色，不会越界或重复崩 */
         private val PALETTE = intArrayOf(
-            0xFF1D4ED8.toInt(), // 蓝
-            0xFF047857.toInt(), // 绿
+            0xFF2563EB.toInt(), // 蓝
             0xFFC2410C.toInt(), // 橙
-            0xFF6D28D9.toInt(), // 紫
-            0xFFB91C1C.toInt(), // 红
-            0xFF0F766E.toInt(), // 青
-            0xFFBE185D.toInt(), // 粉
-            0xFF4338CA.toInt(), // 靛
-            0xFF92400E.toInt(), // 棕
+            0xFF15803D.toInt(), // 绿
+            0xFF7C3AED.toInt(), // 紫
+            0xFFBE185D.toInt(), // 玫红
+            0xFF0E7490.toInt(), // 青
+            0xFFA16207.toInt(), // 赭黄
+            0xFFDC2626.toInt(), // 红
+            0xFF475569.toInt(), // 灰蓝
             0xFF4D7C0F.toInt()  // 橄榄
         )
         private const val PREF_KEY = "oplog_actor_colors"
@@ -84,10 +84,13 @@ class OperationLogActivity : Activity() {
                 }
                 val tvTime = TextView(this@OperationLogActivity).apply {
                     textSize = 9.5f
+                    typeface = Typeface.MONOSPACE
                     setTextColor(gray)
                     includeFontPadding = false
                     setSingleLine(true)
                 }
+                // 固定时间列宽（按最长数字模板测量），保证每一行操作者圆角标签左边缘严格对齐
+                val timeColWidth = kotlin.math.ceil(tvTime.paint.measureText("88-88 88:88:88")).toInt() + dp(1)
                 val tvActor = TextView(this@OperationLogActivity).apply {
                     textSize = 9.5f
                     setTypeface(Typeface.DEFAULT_BOLD)
@@ -119,7 +122,7 @@ class OperationLogActivity : Activity() {
                 )
                 root.addView(
                     tvTime,
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    LinearLayout.LayoutParams(timeColWidth, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = dp(6)
                     }
                 )
