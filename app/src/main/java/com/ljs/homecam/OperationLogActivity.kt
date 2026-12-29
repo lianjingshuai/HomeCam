@@ -66,7 +66,7 @@ class OperationLogActivity : Activity() {
                     setSingleLine(true)
                 }
                 tvBody = TextView(this@OperationLogActivity).apply {
-                    textSize = 12f
+                    textSize = 9.5f
                     setTextColor(dark)
                     includeFontPadding = false
                     setSingleLine(true)
@@ -101,7 +101,6 @@ class OperationLogActivity : Activity() {
         listView.adapter = rowAdapter
         txtMsg = findViewById(R.id.txtOpMsg)
         txtCount = findViewById(R.id.txtOpCount)
-        findViewById<TextView>(R.id.btnOpBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.btnOpRefresh).setOnClickListener { load() }
     }
 

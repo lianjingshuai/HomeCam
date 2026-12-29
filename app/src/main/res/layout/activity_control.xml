@@ -13,22 +13,12 @@
         android:elevation="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="4dp"
+        android:paddingStart="14dp"
         android:paddingEnd="10dp">
-
-        <TextView
-            android:id="@+id/btnBack"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="#1A1C1E"
-            android:textSize="30sp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="2dp"
             android:text="记录仪"
             android:textColor="#1A1C1E"
             android:textSize="17sp"

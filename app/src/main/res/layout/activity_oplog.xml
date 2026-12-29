@@ -12,24 +12,12 @@
         android:elevation="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="4dp"
+        android:paddingStart="14dp"
         android:paddingEnd="10dp">
-
-        <TextView
-            android:id="@+id/btnOpBack"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="#1A1C1E"
-            android:textSize="27sp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="2dp"
             android:text="操作记录"
             android:textColor="#1A1C1E"
             android:textSize="16sp"
@@ -83,7 +71,7 @@
         android:dividerHeight="3dp"
         android:overScrollMode="never"
         android:paddingStart="10dp"
-        android:paddingTop="2dp"
+        android:paddingTop="3dp"
         android:paddingEnd="10dp"
         android:paddingBottom="16dp"
         android:scrollbars="none" />

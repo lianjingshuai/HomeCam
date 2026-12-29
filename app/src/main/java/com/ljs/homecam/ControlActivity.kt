@@ -152,7 +152,6 @@ class ControlActivity : Activity() {
             ""
         }
         findViewById<TextView>(R.id.txtVer).text = "v$verName"
-        findViewById<TextView>(R.id.btnBack).setOnClickListener { finish() }
         findViewById<View>(R.id.pcBar).setOnClickListener { showSettingsDialog() }
         findViewById<TextView>(R.id.btnRefresh).setOnClickListener {
             lastRemotePollAt = 0L
