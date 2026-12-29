@@ -39,8 +39,9 @@ data class MotionBoxPoint(val ptsUs: Long, val box: MotionBox)
 /**
  * 变动片段构建器（挂在 RecorderEngine 上）：
  *  - 录制中维护最近若干秒已编码的视频/音频样本环形缓冲（从关键帧对齐，不重新编码原视频）；
- *  - 画面变动事件：前 3 秒 + 变动期间 + 后 3 秒，直接从环形缓冲/实时样本封装成临时 mp4；
- *  - 最后一次变动后 5 秒没有新变动则结束事件，直接把原始变动片段保存到 motionDir（不转码、不画框，保留原画质和原声）；
+ *  - 画面变动事件：前 3 秒 + 变动期间 + 后 3 秒，直接从环形缓冲/实时样本封装成 mp4；
+ *  - 最后一次变动后 5 秒没有新变动才结束事件（5 秒内再动会合并），但片段只保存到最后一次变动后 3 秒；
+ *  - 直接把原始变动片段保存到 motionDir（不转码、不画框，保留原画质和原声）；
  *  - 原始录像/音频分段完全不受影响。
  */
 class MotionClipBuilder(
@@ -50,11 +51,15 @@ class MotionClipBuilder(
     companion object {
         private const val TAG = "HomeCamMotion"
         const val PRE_MS = 3000L
-        const val POST_MS = 5000L
+        /** 片段结尾保留的变动后余量 */
+        const val POST_MS = 3000L
+        /** 最后一次变动后多久没有新变动才结束事件（期间再动则继续同一片段） */
+        const val END_GAP_MS = 5000L
         private const val MAX_KEEP_US = 12_000_000L
     }
 
     private data class Sample(val relUs: Long, val data: ByteArray, val flags: Int, val key: Boolean)
+    private data class PendingSample(val relUs: Long, val video: Boolean, val data: ByteArray, val flags: Int, val key: Boolean)
 
     private class EventWriter(
         private val muxer: MediaMuxer,
@@ -115,6 +120,7 @@ class MotionClipBuilder(
     private var audioFmt: MediaFormat? = null
     private val videoRing = ArrayDeque<Sample>()
     private val audioRing = ArrayDeque<Sample>()
+    private val pending = ArrayList<PendingSample>()
 
     private var writer: EventWriter? = null
     private var eventFinalName = ""
@@ -127,6 +133,7 @@ class MotionClipBuilder(
     @Synchronized
     fun resetSession() {
         finishEventLocked()
+        pending.clear()
         videoRing.clear()
         audioRing.clear()
         videoFmt = null
@@ -176,10 +183,12 @@ class MotionClipBuilder(
         val s = Sample(relUs, data, flags, isKey)
         videoRing.addLast(s)
         trimRingsLocked()
-        val w = writer ?: return
-        w.writeVideo(relUs, flags, data, isKey)
-        if (relUs >= eventLastMotionRelUs + POST_MS * 1000L) {
-            finishEventLocked()
+        if (writer != null) {
+            pending.add(PendingSample(relUs, true, data, flags, isKey))
+            flushPendingLocked()
+            if (relUs >= eventLastMotionRelUs + END_GAP_MS * 1000L) {
+                finishEventLocked()
+            }
         }
     }
 
@@ -188,7 +197,40 @@ class MotionClipBuilder(
         val s = Sample(relUs, data, flags, false)
         audioRing.addLast(s)
         trimAudioLocked()
-        writer?.writeAudio(relUs, flags, data)
+        if (writer != null) {
+            pending.add(PendingSample(relUs, false, data, flags, false))
+            flushPendingLocked()
+        }
+    }
+
+    /**
+     * 只写入「最后一次变动 + POST_MS（3 秒）」以内的实时样本；
+     * 之后的样本先暂存在 pending 里（最多 2 秒），如果期间又有变动则一并写入继续同一片段，
+     * 如果没有变动到 END_GAP_MS（5 秒）结束事件，则丢弃 pending，片段正好截止到最后一次变动后 3 秒。
+     */
+    private fun flushPendingLocked() {
+        val w = writer
+        if (w == null) {
+            pending.clear()
+            return
+        }
+        if (pending.isEmpty()) return
+        val cutoff = eventLastMotionRelUs + POST_MS * 1000L
+        val ready = ArrayList<PendingSample>()
+        val it = pending.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (p.relUs <= cutoff) {
+                ready.add(p)
+                it.remove()
+            }
+        }
+        if (ready.isEmpty()) return
+        ready.sortWith(compareBy<PendingSample> { it.relUs }.thenBy { if (it.video) 0 else 1 })
+        for (p in ready) {
+            if (p.video) w.writeVideo(p.relUs, p.flags, p.data, p.key)
+            else w.writeAudio(p.relUs, p.flags, p.data)
+        }
     }
 
     private fun trimAudioLocked() {
@@ -217,6 +259,7 @@ class MotionClipBuilder(
             startEventLocked(estRelUs, wallMs, box)
         } else {
             if (estRelUs > eventLastMotionRelUs) eventLastMotionRelUs = estRelUs
+            flushPendingLocked()
             eventBox = box
             val pts = (estRelUs - eventVideoStartRelUs).coerceAtLeast(0L)
             val last = eventTimeline.lastOrNull()
@@ -266,6 +309,7 @@ class MotionClipBuilder(
             if (collecting) preVideo.add(s)
         }
         if (preVideo.isEmpty()) return
+        pending.clear()
         eventVideoStartRelUs = startRelUs
         eventLastMotionRelUs = estRelUs
         eventBox = box
@@ -324,6 +368,8 @@ class MotionClipBuilder(
     private fun finishEventLocked() {
         val ew = writer ?: return
         writer = null
+        // 只保留最后变动后 3 秒内的样本；等待 5 秒期间暂存的多余 2 秒尾部直接丢弃
+        pending.clear()
         val raw = ew.close() ?: return
         val finalName = eventFinalName
         eventFinalName = ""
