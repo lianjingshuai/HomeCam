@@ -654,6 +654,7 @@ object MotionClipTranscoder {
             var aTrack = -1
             var encFormat: MediaFormat? = null
             val pendingAudio = ArrayDeque<ASample>()
+            pendingAudio.addAll(audioSamples)
 
             fun startMuxerIfReady() {
                 if (muxerStarted) return
