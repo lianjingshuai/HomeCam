@@ -2233,12 +2233,14 @@ class RecorderEngine(
         var minBy = MOTION_GY
         var maxBy = -1
         val thresh = 0.03f
+        val changedMask = BooleanArray(MOTION_GX * MOTION_GY)
         for (by in 0 until MOTION_GY) {
             for (bx in 0 until MOTION_GX) {
                 val idx = by * MOTION_GX + bx
                 val d = kotlin.math.abs(blocks[idx] - prev[idx] - deltaAvg)
                 if (d > thresh) {
                     changed++
+                    changedMask[idx] = true
                     if (bx < minBx) minBx = bx
                     if (bx > maxBx) maxBx = bx
                     if (by < minBy) minBy = by
@@ -2246,12 +2248,15 @@ class RecorderEngine(
                 }
             }
         }
-        if (changed >= 14) {
+        // 小变动通道：相邻（含斜对角）成簇的变动块 ≥3 且连续 2 次采样成立
+        val maxCluster = maxChangedCluster(changedMask)
+        if (maxCluster >= 3) {
             motionConsecutive++
         } else {
             motionConsecutive = 0
         }
-        val motion = changed >= 24 || (changed >= 14 && motionConsecutive >= 2)
+        // 快速通道：单帧大面积变化 ≥14 块直接触发，捕捉不到两帧的快速动作/闪动
+        val motion = changed >= 14 || (maxCluster >= 3 && motionConsecutive >= 2)
         if (motion && changed >= 1) {
             // 只加很小余量（旧版每边外扩一整块约 120px，容易顶到画面边缘）；范围限制在画面内
             val mx = 0.012f
@@ -2263,6 +2268,44 @@ class RecorderEngine(
             val est = lastVideoSessionRelUs + (nowMs - lastVideoSessionWallMs).coerceAtLeast(0L) * 1000L
             motionBuilder?.onMotionSample(est, nowMs, true, MotionBox(l, t, r, b))
         }
+    }
+
+    /** 计算变动块里最大的 8 邻域连通簇大小（相邻含斜对角），用于过滤孤立噪点并识别小面积连续变动 */
+    private fun maxChangedCluster(mask: BooleanArray): Int {
+        val w = MOTION_GX
+        val h = MOTION_GY
+        val seen = BooleanArray(mask.size)
+        val stack = IntArray(mask.size)
+        var best = 0
+        for (i in mask.indices) {
+            if (!mask[i] || seen[i]) continue
+            var top = 0
+            stack[top++] = i
+            seen[i] = true
+            var size = 0
+            while (top > 0) {
+                val cur = stack[--top]
+                size++
+                val cx = cur % w
+                val cy = cur / w
+                for (dy in -1..1) {
+                    val ny = cy + dy
+                    if (ny < 0 || ny >= h) continue
+                    for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val nx = cx + dx
+                        if (nx < 0 || nx >= w) continue
+                        val ni = ny * w + nx
+                        if (mask[ni] && !seen[ni]) {
+                            seen[ni] = true
+                            stack[top++] = ni
+                        }
+                    }
+                }
+            }
+            if (size > best) best = size
+        }
+        return best
     }
 
     private fun texRotationMatrix(deg: Int): FloatArray {
