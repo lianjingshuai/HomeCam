@@ -688,7 +688,7 @@ class ControlActivity : Activity() {
             }
         )
 
-        // 画面变动单独保存开关
+        // 画面变动检测开关
         val btnMotion = makeFlatButton("已开启", 10.5f)
         btnMotion.setTypeface(Typeface.DEFAULT_BOLD)
         val rowMotion = LinearLayout(this).apply {
@@ -697,7 +697,7 @@ class ControlActivity : Activity() {
         }
         rowMotion.addView(
             TextView(this).apply {
-                text = "变动画面单独保存"
+                text = "画面变动检测"
                 textSize = 10.5f
                 setTextColor(gray)
                 setSingleLine(true)
@@ -955,7 +955,7 @@ class ControlActivity : Activity() {
         styleQ(r.btnQSaver, "省流量", q == Prefs.QUALITY_SAVER)
         styleQ(r.btnQStd, "标准", q == Prefs.QUALITY_STANDARD)
         styleQ(r.btnQFhd, "全高清", q == Prefs.QUALITY_FHD)
-        // 变动画面单独保存开关
+        // 画面变动检测开关
         val motionUnknown = live == null
         val motionOn = live?.motionEnabled ?: true
         applyBgButton(
@@ -1203,11 +1203,11 @@ class ControlActivity : Activity() {
             st.motionEnabled
         }
         val target = !cur
-        val label = if (target) "开启变动画面保存" else "关闭变动画面保存"
+        val label = if (target) "开启画面变动检测" else "关闭画面变动检测"
         if (dev.isSelf) {
             Prefs.setMotionEnabled(this, target)
             CamService.instance?.applyMotionSetting(target)
-            Toast.makeText(this, if (target) "已开启变动画面单独保存" else "已关闭变动画面单独保存", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (target) "已开启画面变动检测" else "已关闭画面变动检测", Toast.LENGTH_SHORT).show()
             OpLog.log(this, dev.folder, dev.name, label)
             val selfDev = devices.firstOrNull { it.isSelf }
             if (selfDev != null) {
