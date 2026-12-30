@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
  * 录制端内置 HTTP 服务（Tailscale 内网访问）：
  *  GET /ping          存活探测
  *  GET /status        录制状态 JSON（含电量、录制/上传统计等，多手机页面按此显示每台手机的数据）
- *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]  远程控制录制/画质（Tailscale 内网内受信任查看端）
+ *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]|set_motion[&enabled=1|0]  远程控制录制/画质/变动片段保存开关（Tailscale 内网内受信任查看端）
  *  GET /files         本机缓存列表 JSON（?type=audio 音频 m4a / ?type=motion 变动片段 mp4，默认视频）
  *  GET /file?name=xx  下载/播放缓存（支持 Range，VideoView 拖动需要；?type=audio|motion）
  *  GET /live.mjpg     实时画面（MJPEG，旧版查看端兼容保留）
@@ -169,7 +169,7 @@ class HomeHttpServer(
         when (path) {
             "/ping" -> respond(out, 200, "text/plain; charset=utf-8", "pong".toByteArray())
             "/status" -> respond(out, 200, "application/json; charset=utf-8", statusJson().toByteArray())
-            "/control" -> handleControl(out, queryParam(query, "action"), queryParam(query, "quality"))
+            "/control" -> handleControl(out, queryParam(query, "action"), queryParam(query, "quality"), queryParam(query, "enabled"))
             "/files" -> {
                 val type = (queryParam(query, "type") ?: "video").let { if (it == "audio" || it == "motion") it else "video" }
                 val off = queryParam(query, "offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -237,7 +237,7 @@ class HomeHttpServer(
      *  GET /control?action=start_video|start_audio|stop|switch_camera|set_quality[&quality=saver|standard|fhd]
      *  返回 {"ok":true,"action":"..."} 或 {"ok":false,"error":"..."}
      */
-    private fun handleControl(out: OutputStream, action: String?, quality: String? = null) {
+    private fun handleControl(out: OutputStream, action: String?, quality: String? = null, motion: String? = null) {
         val a = (action ?: "").trim()
         if (CamService.instance == null) {
             respondJson(out, 503, JSONObject().put("ok", false).put("error", "手机端录制服务未运行"))
@@ -316,6 +316,25 @@ class HomeHttpServer(
                 }
                 respondJson(out, 200, JSONObject().put("ok", true).put("action", a).put("quality", q))
             }
+            "set_motion" -> {
+                val raw = (motion ?: "").trim().lowercase()
+                val on = when (raw) {
+                    "1", "true", "on" -> true
+                    "0", "false", "off" -> false
+                    else -> null
+                }
+                if (on == null) {
+                    respondJson(out, 400, JSONObject().put("ok", false).put("error", "开关参数错误"))
+                    return
+                }
+                mainHandler.post {
+                    try {
+                        CamService.instance?.applyMotionSetting(on)
+                    } catch (_: Exception) {
+                    }
+                }
+                respondJson(out, 200, JSONObject().put("ok", true).put("action", a).put("enabled", on))
+            }
             else -> respondJson(out, 400, JSONObject().put("ok", false).put("error", "未知操作"))
         }
     }
@@ -382,6 +401,7 @@ class HomeHttpServer(
         j.put("lastError", eng?.lastError ?: "")
         j.put("videoCodec", eng?.videoCodecName ?: "")
         j.put("quality", Prefs.videoQuality(ctx))
+        j.put("motionEnabled", eng?.motionEnabled ?: Prefs.motionEnabled(ctx))
         val ls = eng?.liveStats()
         j.put("liveSeq", ls?.first ?: 0L)
         j.put("liveError", ls?.second ?: "")

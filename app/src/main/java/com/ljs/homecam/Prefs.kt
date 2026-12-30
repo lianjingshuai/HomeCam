@@ -134,6 +134,10 @@ object Prefs {
     fun cameraFront(c: Context): Boolean = sp(c).getBoolean("camera_front", false)
     fun setCameraFront(c: Context, front: Boolean) = sp(c).edit().putBoolean("camera_front", front).apply()
 
+    /** 画面变动片段单独保存开关（默认开启） */
+    fun motionEnabled(c: Context): Boolean = sp(c).getBoolean("motion_enabled", true)
+    fun setMotionEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("motion_enabled", on).apply()
+
     /** 待上报到电脑端的操作记录队列（JSON 数组字符串；电脑端暂时连不上时保留重试） */
     fun opLogPending(c: Context): String = sp(c).getString("oplog_pending", "[]") ?: "[]"
     fun setOpLogPending(c: Context, json: String) = sp(c).edit().putString("oplog_pending", json).apply()

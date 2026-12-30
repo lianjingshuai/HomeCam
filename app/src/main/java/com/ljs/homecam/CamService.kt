@@ -432,6 +432,13 @@ class CamService : Service() {
         syncEngineState()
     }
 
+    /** 画面变动片段单独保存开关：立即生效并持久化，下次开录沿用 */
+    fun applyMotionSetting(enabled: Boolean) {
+        Prefs.setMotionEnabled(applicationContext, enabled)
+        engine?.setMotionEnabled(enabled)
+        syncEngineState()
+    }
+
     fun toggleRecording() {
         val e = engine ?: return
         if (e.recording) e.stopRecording() else e.startRecording()

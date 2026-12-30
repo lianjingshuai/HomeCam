@@ -85,6 +85,7 @@ class ControlActivity : Activity() {
         val lastError: String = "",
         val uploadStatus: String = "",
         val quality: String = Prefs.QUALITY_STANDARD,
+        val motionEnabled: Boolean = true,
         val fetchedAt: Long = 0L
     )
 
@@ -107,7 +108,8 @@ class ControlActivity : Activity() {
         val btnCloud: TextView,
         val btnQSaver: TextView,
         val btnQStd: TextView,
-        val btnQFhd: TextView
+        val btnQFhd: TextView,
+        val btnMotion: TextView
     )
 
     private lateinit var txtPcLabel: TextView
@@ -311,6 +313,7 @@ class ControlActivity : Activity() {
             lastError = CamState.lastError,
             uploadStatus = CamState.uploadStatus,
             quality = Prefs.videoQuality(this),
+            motionEnabled = Prefs.motionEnabled(this),
             fetchedAt = now
         )
     }
@@ -414,6 +417,7 @@ class ControlActivity : Activity() {
                 lastError = j.optString("lastError", ""),
                 uploadStatus = j.optString("uploadStatus", ""),
                 quality = Prefs.normalizeVideoQuality(j.optString("quality", Prefs.QUALITY_STANDARD)),
+                motionEnabled = j.optBoolean("motionEnabled", true),
                 fetchedAt = System.currentTimeMillis()
             )
         } catch (_: Exception) {
@@ -684,6 +688,30 @@ class ControlActivity : Activity() {
             }
         )
 
+        // 画面变动单独保存开关
+        val btnMotion = makeFlatButton("已开启", 10.5f)
+        btnMotion.setTypeface(Typeface.DEFAULT_BOLD)
+        val rowMotion = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        rowMotion.addView(
+            TextView(this).apply {
+                text = "变动画面单独保存"
+                textSize = 10.5f
+                setTextColor(gray)
+                setSingleLine(true)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        rowMotion.addView(btnMotion, LinearLayout.LayoutParams(dp(64), dp(28)))
+        card.addView(
+            rowMotion,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        )
+
         // 录制控制（一行两个主按钮：视频录制 + 音频录制）
         val btnVideo = makeButton("开始视频录制", R.drawable.bg_btn_green, Color.WHITE, 12f) { }
         btnVideo.setTypeface(Typeface.DEFAULT_BOLD)
@@ -745,11 +773,12 @@ class ControlActivity : Activity() {
         btnQSaver.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_SAVER) }
         btnQStd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_STANDARD) }
         btnQFhd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_FHD) }
+        btnMotion.setOnClickListener { onCardMotionClick(dev) }
 
         cardRefs[dev.folder] = CardRefs(
             dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvStorage, tvErr,
             btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud,
-            btnQSaver, btnQStd, btnQFhd
+            btnQSaver, btnQStd, btnQFhd, btnMotion
         )
         devicesContainer.addView(
             card,
@@ -926,6 +955,22 @@ class ControlActivity : Activity() {
         styleQ(r.btnQSaver, "省流量", q == Prefs.QUALITY_SAVER)
         styleQ(r.btnQStd, "标准", q == Prefs.QUALITY_STANDARD)
         styleQ(r.btnQFhd, "全高清", q == Prefs.QUALITY_FHD)
+        // 变动画面单独保存开关
+        val motionUnknown = live == null
+        val motionOn = live?.motionEnabled ?: true
+        applyBgButton(
+            r.btnMotion,
+            if (motionUnknown) "—" else if (motionOn) "已开启" else "已关闭",
+            if (!motionUnknown && motionOn) R.drawable.bg_btn_green else R.drawable.bg_btn_light,
+            recEnabled
+        )
+        r.btnMotion.setTextColor(
+            when {
+                motionUnknown -> gray
+                motionOn -> Color.WHITE
+                else -> Color.parseColor("#3C4043")
+            }
+        )
     }
 
     // ---------- 卡片按钮动作 ----------
@@ -1148,6 +1193,30 @@ class ControlActivity : Activity() {
             return
         }
         sendRemoteControl(dev, "set_quality", "切换画质为$label", "&quality=" + URLEncoder.encode(q, "UTF-8"))
+    }
+
+    private fun onCardMotionClick(dev: Devices.Dev) {
+        val cur = if (dev.isSelf) {
+            Prefs.motionEnabled(this)
+        } else {
+            val st = reachableStatus(dev) ?: return
+            st.motionEnabled
+        }
+        val target = !cur
+        val label = if (target) "开启变动画面保存" else "关闭变动画面保存"
+        if (dev.isSelf) {
+            Prefs.setMotionEnabled(this, target)
+            CamService.instance?.applyMotionSetting(target)
+            Toast.makeText(this, if (target) "已开启变动画面单独保存" else "已关闭变动画面单独保存", Toast.LENGTH_SHORT).show()
+            OpLog.log(this, dev.folder, dev.name, label)
+            val selfDev = devices.firstOrNull { it.isSelf }
+            if (selfDev != null) {
+                statusMap[selfDev.folder] = buildSelfStatus()
+                updateCard(selfDev)
+            }
+            return
+        }
+        sendRemoteControl(dev, "set_motion", label, "&enabled=" + if (target) "1" else "0")
     }
 
     private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String, extraQuery: String = "") {

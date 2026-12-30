@@ -72,6 +72,25 @@ class RecorderEngine(
 ) {
     fun isAudioOnly(): Boolean = audioOnly
 
+    @Volatile var motionEnabled: Boolean = Prefs.motionEnabled(ctx)
+        private set
+
+    fun setMotionEnabled(on: Boolean) {
+        if (motionEnabled == on) return
+        motionEnabled = on
+        motionResetRequested = true
+        if (!on) {
+            encHandler.post {
+                if (!motionEnabled) {
+                    try {
+                        motionBuilder?.abortAndClear()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+    }
+
     private val motionBuilder: MotionClipBuilder? = if (!audioOnly && motionDir != null) {
         try {
             motionDir.mkdirs()
@@ -1015,7 +1034,7 @@ class RecorderEngine(
                             buf.position(info.offset)
                             buf.limit(info.offset + info.size)
                             var sampleCopy: ByteArray? = null
-                            if (liveVideoClientCount > 0 || motionBuilder != null) {
+                            if (liveVideoClientCount > 0 || (motionBuilder != null && motionEnabled)) {
                                 val cp = ByteArray(info.size)
                                 buf.get(cp, 0, info.size)
                                 sampleCopy = cp
@@ -1029,7 +1048,7 @@ class RecorderEngine(
                             }
                             val mb = motionBuilder
                             val cp = sampleCopy
-                            if (mb != null && cp != null) {
+                            if (mb != null && cp != null && motionEnabled) {
                                 if (motionVideoBaseUs < 0) motionVideoBaseUs = rawPts
                                 val relUs = rawPts - motionVideoBaseUs
                                 lastVideoSessionRelUs = relUs
@@ -1839,7 +1858,7 @@ class RecorderEngine(
                         }
                     }
                     val mb = motionBuilder
-                    if (mb != null) {
+                    if (mb != null && motionEnabled) {
                         try {
                             b.position(info.offset)
                             b.limit(info.offset + info.size)
@@ -2096,7 +2115,7 @@ class RecorderEngine(
             Log.i(TAG, "frame#$frameCount ts=${st.timestamp} rot=$frameRotDeg cam=${camStreamW}x${camStreamH} encSurf=${encEglSurface != EGL14.EGL_NO_SURFACE} prevSurf=${prevEglSurface != EGL14.EGL_NO_SURFACE}")
         }
         val nowMotion = SystemClock.elapsedRealtime()
-        if (motionBuilder != null && recording && segmentActive && !audioOnly && !ending &&
+        if (motionEnabled && motionBuilder != null && recording && segmentActive && !audioOnly && !ending &&
             lastVideoSessionRelUs >= 0L && nowMotion - lastMotionSampleAt >= MOTION_INTERVAL_MS
         ) {
             lastMotionSampleAt = nowMotion

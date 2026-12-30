@@ -526,4 +526,25 @@ class MotionClipBuilder(
         videoRing.clear()
         audioRing.clear()
     }
+
+    /** 关闭变动检测时调用：丢弃正在录制中的未完成事件和环形缓冲，不生成新片段 */
+    @Synchronized
+    fun abortAndClear() {
+        val ew = writer
+        writer = null
+        pending.clear()
+        eventFinalName = ""
+        eventRawFile = null
+        eventTimeline = ArrayList()
+        eventBox = null
+        if (ew != null) {
+            val raw = ew.close()
+            try {
+                raw?.delete()
+            } catch (_: Exception) {
+            }
+        }
+        videoRing.clear()
+        audioRing.clear()
+    }
 }
