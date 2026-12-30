@@ -75,6 +75,8 @@ class ControlActivity : Activity() {
         val uploadedVideo: Long = 0L,
         val uploadedAudio: Long = 0L,
         val uploadedMotion: Long = 0L,
+        val freeBytes: Long = -1L,
+        val usedBytes: Long = -1L,
         val cameraFront: Boolean = false,
         val batteryPct: Int = -1,
         val charging: Boolean = false,
@@ -94,6 +96,7 @@ class ControlActivity : Activity() {
         val tvIp: TextView,
         val tvBattery: TextView,
         val tvStats: List<TextView>,
+        val tvStorage: TextView,
         val tvErr: TextView,
         val btnVideo: TextView,
         val btnAudio: TextView,
@@ -274,7 +277,13 @@ class ControlActivity : Activity() {
         }
         val pMs = pendingSegMs(now)
         val cumSec = (Prefs.statRecordMs(this) + pMs) / 1000
-        val (lv, la, lm) = localCounts()
+        val lc = localCounts()
+        val base = getExternalFilesDir(null) ?: filesDir
+        val freeBytes = try {
+            android.os.StatFs(base.absolutePath).availableBytes
+        } catch (_: Exception) {
+            0L
+        }
         val bat = localBattery()
         return PhoneStatus(
             ok = true,
@@ -284,14 +293,16 @@ class ControlActivity : Activity() {
             cumSec = cumSec,
             videoSeg = Prefs.statVideoSegments(this),
             audioSeg = Prefs.statAudioSegments(this),
-            pendingVideo = lv,
-            pendingAudio = la,
-            pendingMotion = lm,
+            pendingVideo = lc.video,
+            pendingAudio = lc.audio,
+            pendingMotion = lc.motion,
             uploading = CamState.uploadingCount,
             uploadBps = CamState.uploadBps,
             uploadedVideo = Prefs.statUploadedVideo(this),
             uploadedAudio = Prefs.statUploadedAudio(this),
             uploadedMotion = Prefs.statUploadedMotion(this),
+            freeBytes = freeBytes,
+            usedBytes = lc.usedBytes,
             cameraFront = selfCameraFront(),
             batteryPct = bat.pct,
             charging = bat.charging,
@@ -310,28 +321,33 @@ class ControlActivity : Activity() {
         return if (st > 0) (now - st).coerceAtLeast(0) else 0L
     }
 
-    /** 本地待上传文件数：视频 mp4、纯音频 m4a、变动画面 mp4 分别统计 */
-    private fun localCounts(): Triple<Int, Int, Int> {
+    private data class LocalCounts(val video: Int, val audio: Int, val motion: Int, val usedBytes: Long)
+
+    /** 本地统计：待上传视频/音频/变动画面数量，以及 videos+audio+motion 三个目录的总占用字节数 */
+    private fun localCounts(): LocalCounts {
         val base = getExternalFilesDir(null) ?: filesDir
         val vdir = CamService.instance?.videoDir ?: File(base, "videos")
         val adir = CamService.instance?.audioDir ?: File(base, "audio")
         val mdir = CamService.instance?.motionDir ?: File(base, "motion")
-        val v = try {
-            vdir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") && !f.name.startsWith(".") }?.size ?: 0
-        } catch (_: Exception) {
-            0
+        fun scan(dir: File, match: (File) -> Boolean): Pair<Int, Long> {
+            val arr = try {
+                dir.listFiles()
+            } catch (_: Exception) {
+                null
+            } ?: return Pair(0, 0L)
+            var count = 0
+            var bytes = 0L
+            for (f in arr) {
+                if (!f.isFile) continue
+                bytes += f.length()
+                if (match(f)) count++
+            }
+            return Pair(count, bytes)
         }
-        val a = try {
-            adir.listFiles { f -> f.isFile && f.name.endsWith(".m4a") && !f.name.startsWith(".") }?.size ?: 0
-        } catch (_: Exception) {
-            0
-        }
-        val m = try {
-            mdir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") && !f.name.startsWith(".") }?.size ?: 0
-        } catch (_: Exception) {
-            0
-        }
-        return Triple(v, a, m)
+        val (v, vb) = scan(vdir) { it.name.endsWith(".mp4") && !it.name.startsWith(".") }
+        val (a, ab) = scan(adir) { it.name.endsWith(".m4a") && !it.name.startsWith(".") }
+        val (m, mb) = scan(mdir) { it.name.endsWith(".mp4") && !it.name.startsWith(".") }
+        return LocalCounts(v, a, m, vb + ab + mb)
     }
 
     // ---------- 其他手机状态 ----------
@@ -388,6 +404,8 @@ class ControlActivity : Activity() {
                 uploadedVideo = j.optLong("uploadedVideo", 0L),
                 uploadedAudio = j.optLong("uploadedAudio", 0L),
                 uploadedMotion = j.optLong("uploadedMotion", 0L),
+                freeBytes = j.optLong("freeBytes", -1L),
+                usedBytes = j.optLong("usedBytes", -1L),
                 cameraFront = j.optString("camera", "back") == "front",
                 batteryPct = j.optInt("battery", -1),
                 charging = j.optBoolean("charging", false),
@@ -594,6 +612,16 @@ class ControlActivity : Activity() {
             }
         )
 
+        val tvStorage = TextView(this).apply {
+            text = "剩余空间 — · 占用空间 —"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#3C4043"))
+            setPadding(0, dp(5), 0, 0)
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        card.addView(tvStorage)
+
         val tvErr = TextView(this).apply {
             textSize = 10f
             setTextColor(Color.parseColor("#E5484D"))
@@ -719,7 +747,7 @@ class ControlActivity : Activity() {
         btnQFhd.setOnClickListener { onCardQualityClick(dev, Prefs.QUALITY_FHD) }
 
         cardRefs[dev.folder] = CardRefs(
-            dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvErr,
+            dev.folder, dev, tvStatus, tvIp, tvBattery, statTvs, tvStorage, tvErr,
             btnVideo, btnAudio, btnSwitch, btnLive, btnLiveAudio, btnLocal, btnCloud,
             btnQSaver, btnQStd, btnQFhd
         )
@@ -832,6 +860,15 @@ class ControlActivity : Activity() {
             vals = List(8) { "—" }
         }
         for (i in r.tvStats.indices) setTextIfChanged(r.tvStats[i], vals[i])
+        // 存储：剩余空间 + 本地缓存占用（videos + audio + motion 三个目录）
+        val storageText = if (live == null) {
+            "剩余空间 — · 占用空间 —"
+        } else {
+            val freeStr = if (live.freeBytes >= 0) fmtStorage(live.freeBytes) else "—"
+            val usedStr = if (live.usedBytes >= 0) fmtStorage(live.usedBytes) else "—"
+            "剩余空间 $freeStr · 占用空间 $usedStr"
+        }
+        setTextIfChanged(r.tvStorage, storageText)
         // 错误信息
         val errText = if (live != null && live.lastError.isNotEmpty()) "错误：${live.lastError}" else ""
         if (errText.isEmpty()) {
@@ -1387,6 +1424,15 @@ class ControlActivity : Activity() {
 
     // ---------- 统计 / 工具 ----------
 
+    private fun fmtStorage(bytes: Long): String {
+        return when {
+            bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1fGB", bytes / 1024.0 / 1024.0 / 1024.0)
+            bytes >= 1024L * 1024L -> String.format(Locale.US, "%.0fMB", bytes / 1024.0 / 1024.0)
+            bytes >= 1024L -> "${bytes / 1024}KB"
+            else -> "${bytes}B"
+        }
+    }
+
     private fun fmtRate(bps: Long): String {
         return when {
             bps >= 1024L * 1024L -> String.format(Locale.US, "%.2fMB/s", bps / 1024.0 / 1024.0)
@@ -1461,8 +1507,8 @@ class ControlActivity : Activity() {
                     val cloudV = fetchCloudCount(folder, "video")
                     val cloudA = fetchCloudCount(folder, "audio")
                     if (cloudV >= 0 && cloudA >= 0) {
-                        val (lv, la, _) = localCounts()
-                        Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lv.toLong(), la.toLong())
+                        val lc = localCounts()
+                        Prefs.backfillStatsFromCloud(this, cloudV, cloudA, lc.video.toLong(), lc.audio.toLong())
                     }
                 }
                 if (needMotion) {

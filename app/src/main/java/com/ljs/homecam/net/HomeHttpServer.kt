@@ -328,6 +328,15 @@ class HomeHttpServer(
         }
     }
 
+    /** 目录内全部文件字节数（含正在写入的隐藏临时分段），用于统计本地缓存占用空间 */
+    private fun dirUsedBytes(dir: File): Long {
+        return try {
+            dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
     private fun statusJson(): String {
         val eng = engine()
         val dir = videoDir()
@@ -357,6 +366,7 @@ class HomeHttpServer(
         j.put("pendingVideo", countMedia(vdir, ".mp4"))
         j.put("pendingAudio", countMedia(adir, ".m4a"))
         j.put("pendingMotion", countMedia(mdir, ".mp4"))
+        j.put("usedBytes", dirUsedBytes(vdir) + dirUsedBytes(adir) + dirUsedBytes(mdir))
         j.put("uploadingCount", CamState.uploadingCount)
         j.put("uploadBps", CamState.uploadBps)
         j.put("uploadedVideo", Prefs.statUploadedVideo(ctx))
