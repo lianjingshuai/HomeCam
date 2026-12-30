@@ -1204,19 +1204,26 @@ class ControlActivity : Activity() {
         }
         val target = !cur
         val label = if (target) "开启画面变动检测" else "关闭画面变动检测"
-        if (dev.isSelf) {
-            Prefs.setMotionEnabled(this, target)
-            CamService.instance?.applyMotionSetting(target)
-            Toast.makeText(this, if (target) "已开启画面变动检测" else "已关闭画面变动检测", Toast.LENGTH_SHORT).show()
-            OpLog.log(this, dev.folder, dev.name, label)
-            val selfDev = devices.firstOrNull { it.isSelf }
-            if (selfDev != null) {
-                statusMap[selfDev.folder] = buildSelfStatus()
-                updateCard(selfDev)
-            }
-            return
+        val confirmMsg = if (target) {
+            "确定开启「${dev.name}」的画面变动检测？\n开启后画面发生变动时会自动保存变动画面片段。"
+        } else {
+            "确定关闭「${dev.name}」的画面变动检测？\n关闭后不再保存新的变动画面片段，已有待上传片段仍会继续上传。"
         }
-        sendRemoteControl(dev, "set_motion", label, "&enabled=" + if (target) "1" else "0")
+        confirmAction(confirmMsg) {
+            if (dev.isSelf) {
+                Prefs.setMotionEnabled(this, target)
+                CamService.instance?.applyMotionSetting(target)
+                Toast.makeText(this, if (target) "已开启画面变动检测" else "已关闭画面变动检测", Toast.LENGTH_SHORT).show()
+                OpLog.log(this, dev.folder, dev.name, label)
+                val selfDev = devices.firstOrNull { it.isSelf }
+                if (selfDev != null) {
+                    statusMap[selfDev.folder] = buildSelfStatus()
+                    updateCard(selfDev)
+                }
+            } else {
+                sendRemoteControl(dev, "set_motion", label, "&enabled=" + if (target) "1" else "0")
+            }
+        }
     }
 
     private fun sendRemoteControl(dev: Devices.Dev, action: String, label: String, extraQuery: String = "") {
